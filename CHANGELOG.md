@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.8.0](https://github.com/CodeAndJam/doty/compare/v5.7.0...v5.8.0) (2026-12-10)
+
+
+### Features
+
+* **stt:** Cohere Transcribe 2 Nano as default, Transcribe 2 selectable ([7f987ab](https://github.com/CodeAndJam/doty/commit/7f987abb1c361bcb32222a41e3d2e2dc39f64166))
+
 ## [5.7.0](https://github.com/CodeAndJam/doty/compare/v5.6.1...v5.7.0) (2026-11-21)
 
 
