@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { resolveLanguage } from './stt-language'
 import { addWhiteNoise } from './stt-quality/augment'
-import { ChunkBuffer, LiveWriter } from './stt-quality/text-flow'
+import { ChunkBuffer, hasSpeech, LiveWriter } from './stt-quality/text-flow'
 import { charErrorRate, wordErrorRate } from './stt-quality/wer'
 
 const FIXTURES_DIR = join(__dirname, '..', 'test-fixtures', 'stt')
@@ -46,6 +46,20 @@ interface GateModel {
 
 const GATE_MODELS: GateModel[] = [
   {
+    id: 'cohere-transcribe-2-nano',
+    ggufFile: 'cohere-transcribe-2.0-nano-Q8_0.gguf',
+    languages: ['pt'],
+    streaming: false,
+    absolute: true,
+  },
+  {
+    id: 'cohere-transcribe-2',
+    ggufFile: 'cohere-transcribe-2.0-Q8_0.gguf',
+    languages: ['pt'],
+    streaming: false,
+    absolute: false,
+  },
+  {
     id: 'nemotron-3.5-streaming',
     ggufFile: 'nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf',
     languages: ['pt-PT'],
@@ -57,7 +71,7 @@ const GATE_MODELS: GateModel[] = [
     ggufFile: 'parakeet-ultra-Q8_0.gguf',
     languages: ['pt'],
     streaming: false,
-    absolute: true,
+    absolute: false,
   },
 ]
 
@@ -131,7 +145,8 @@ interface ModelRun {
 
 /**
  * Mirrors transcribe-worker.ts: streaming models use a FlushTracker over
- * 500ms chunks; offline models accumulate 10s chunks and batch-decode them.
+ * 500ms chunks; offline models accumulate ≤20s chunks (matching CHUNK_MAX_MS
+ * in transcribe-worker.ts) and batch-decode them.
  */
 async function runModel(
   session: any,
@@ -173,25 +188,25 @@ async function runModel(
       /* ignore */
     }
   } else {
-    const chunks = new ChunkBuffer({ maxSamples: 16000 * 10 })
+    const chunks = new ChunkBuffer({ maxSamples: 16000 * 20 })
     const hop = 8000
+    // Mirrors decodeChunk in transcribe-worker.ts: a chunk with no speech above
+    // the noise floor is never decoded. This matters for cohere_v2, whose
+    // autoregressive decoder free-runs fluent text on exact digital silence
+    // (measured) where parakeet returns "". hasSpeech is that guard.
+    const decode = async (chunk: Float32Array) => {
+      if (!hasSpeech(chunk)) return
+      const result = await session.run(chunk, language ? { language } : undefined)
+      if (result.text.trim()) {
+        parts.push(result.text.trim())
+        if (firstTextMs === null) firstTextMs = performance.now() - started
+      }
+    }
     for (let i = 0; i < pcm.length; i += hop) {
       chunks.push(pcm.subarray(i, Math.min(i + hop, pcm.length)))
-      if (chunks.ready()) {
-        const chunk = chunks.take()
-        const result = await session.run(chunk, language ? { language } : undefined)
-        if (result.text.trim()) {
-          parts.push(result.text.trim())
-          if (firstTextMs === null) firstTextMs = performance.now() - started
-        }
-      }
+      if (chunks.ready()) await decode(chunks.take())
     }
-    if (chunks.pendingSamples > 1600) {
-      while (chunks.pendingSamples > 1600) {
-        const result = await session.run(chunks.take(), language ? { language } : undefined)
-        if (result.text.trim()) parts.push(result.text.trim())
-      }
-    }
+    while (chunks.pendingSamples > 1600) await decode(chunks.take())
   }
 
   const elapsed = (performance.now() - started) / 1000
@@ -239,7 +254,7 @@ describe.skipIf(!RUN)('STT quality gate', { timeout: 900_000 }, () => {
 
           const prev = baseline.results[info.id]?.[fixture.file]
           const latency = !info.streaming
-            ? 'chunked ≤10s'
+            ? 'chunked ≤20s'
             : run.firstTextMs === null
               ? 'at finalize'
               : `${Math.round(run.firstTextMs)}ms`
@@ -298,7 +313,7 @@ describe.skipIf(!RUN)('STT quality gate', { timeout: 900_000 }, () => {
         const prev = baseline.results[info.id]?.[key]
         report.push(
           `| ${info.id} | ${key} | ${(wer.rate * 100).toFixed(1)}% | ${(charErrorRate(dm.expected, run.text).rate * 100).toFixed(1)}% | ${run.rtf.toFixed(1)} | ${
-            info.streaming ? 'live' : 'chunked ≤10s'
+            info.streaming ? 'live' : 'chunked ≤20s'
           } | ${prev ? `${(prev.wer * 100).toFixed(1)}%` : 'new'} |`,
         )
         if (UPDATE_BASELINE) {

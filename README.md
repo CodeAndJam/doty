@@ -26,7 +26,7 @@ DM has to time by hand counts as a defect, not a missing feature.
 ## Features
 
 ### Real-time speech-to-text
-Doty transcribes your game table continuously using [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and GGUF models that run fully offline on Metal. European Portuguese is the default focus (Parakeet Ultra, the most accurate European-language model); Nemotron 3.5 Streaming is available in Settings when live latency matters more than accuracy. Transcription quality is gated in CI — see [docs/QUALITY.md](docs/QUALITY.md).
+Doty transcribes your game table continuously using [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and GGUF models that run fully offline on Metal. European Portuguese is the default focus (Cohere Transcribe 2 Nano, the recommended model; Parakeet Ultra and the larger Cohere Transcribe 2 are also available); Nemotron 3.5 Streaming is available in Settings when live latency matters more than accuracy. Transcription quality is gated in CI — see [docs/QUALITY.md](docs/QUALITY.md).
 
 ### AI music recommendations
 Doty ranks your library with a **decision model** — d1-omni-600M, exported to ONNX and run locally — rather than a text generator. Each pass scores 20 candidate tracks and returns a calibrated probability for every one of them, so "the model is 26% sure" is a real signal that the scene does not fit the library, not a broken score. Candidates are chosen by a cheap keyword/tag/BPM prefilter that deliberately spans calm, mid and loud tracks, because the model can only pick well among what it is offered.
@@ -256,7 +256,7 @@ pnpm run rebuild
 
 | Model | Size | Location | Purpose |
 |---|---|---|---|
-| Nemotron 3.5 / Parakeet Ultra (GGUF) | ~740 MB | `~/.doty/models/` | Speech-to-text |
+| Cohere Transcribe 2 Nano / Parakeet Ultra / Nemotron 3.5 (GGUF) | ~528–740 MB | `~/.doty/models/` | Speech-to-text |
 | d1-omni-600M (ONNX, fp32) | ~1.4 GB | `~/.doty/models/` | Track decision model |
 | EmbeddingGemma-2-300M (ONNX, q4) | ~380 MB | `~/.doty/models/` | Semantic search and lane verdicts |
 
@@ -305,8 +305,8 @@ src/                React renderer
 |---|---|
 | UI | React 18 + Tailwind CSS (Electron renderer) |
 | Build | electron-vite 5 + Vite 7 |
-| STT | transcribe-cpp (Nemotron / Parakeet Ultra / Parakeet Unified / Voxtral GGUF) |
-| Live chunking | energy endpointing + 10 s windows for batch models |
+| STT | transcribe-cpp (Cohere Transcribe 2 / Parakeet Ultra / Nemotron / Voxtral GGUF) |
+| Live chunking | energy endpointing + 20 s windows for batch models |
 | Punctuation | model-native |
 | Recommendations | d1-omni-600M via onnxruntime-node (worker thread) |
 | Audio analysis | essentia.js + ffmpeg-static |

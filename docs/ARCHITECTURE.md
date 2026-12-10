@@ -83,9 +83,9 @@ flowchart TD
   FEED[feedChunk]
   GATE{Silero VAD<br/>SpeechGate}
   BATCH{decoder kind}
-  CHUNK[ChunkBuffer<br/>≈10 s windows<br/>close after 800 ms pause<br/>flush after 3 s pause]
+  CHUNK[ChunkBuffer<br/>≈20 s windows<br/>close after 800 ms pause<br/>flush after 3 s pause]
   LIVE[stream feed<br/>160 ms pieces]
-  DECODE[transcribe.cpp<br/>Parakeet / Nemotron / Whisper]
+  DECODE[transcribe.cpp<br/>Cohere / Parakeet / Nemotron]
   FILTER[plausibleText<br/>script + invented-word guard]
   VTT[(session-*.vtt<br/>NOTE: name, created)]
   EVENT[event stt:transcript]

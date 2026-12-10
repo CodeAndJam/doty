@@ -217,6 +217,7 @@ export default function Settings({
       size: string
       streaming: boolean
       languages: string[]
+      default?: boolean
       ready: boolean
     }>
   >([])
@@ -1070,6 +1071,14 @@ export default function Settings({
                             >
                               {m.size}
                             </span>
+                            {m.default && (
+                              <span
+                                className="ml-1.5 px-1 rounded text-[10px]"
+                                style={{ background: 'rgba(109,191,149,0.12)', color: '#6dbf95' }}
+                              >
+                                recommended
+                              </span>
+                            )}
                             <br />
                             <span
                               style={{ fontSize: '11px', color: '#9d8b66', fontFamily: "'IBM Plex Mono', monospace" }}

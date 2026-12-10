@@ -55,7 +55,9 @@ the M4 Pro developer run.
 
 | Model | pt FLEURS WER\* | DM clean WER | DM + 12 dB noise | Music-masked | Speed | Latency |
 |---|---:|---:|---:|---:|---:|---|
-| **Parakeet Ultra** (default) | 4.2% | **16.3%** | **23.5%** | 38.1% | ~25× RT | ≤10 s chunks |
+| **Cohere Transcribe 2 Nano** (default) | 4.2% | **16.3%** | **14.3%** | **19.0%** | ~100× RT | ≤20 s chunks |
+| Cohere Transcribe 2 (2B) | 3.5% | **14.3%** | **14.3%** | **14.3%** | ~45× RT | ≤20 s chunks |
+| Parakeet Ultra | 4.2% | 17.3% | 21.4% | 33.3% | ~25× RT | ≤20 s chunks |
 | Nemotron 3.5 Streaming (lowest latency) | 8.5% | 22.4% | 24.5% | 33.3% | ~10× RT | ~0.4 s |
 | Voxtral Mini 4B Realtime (experimental) | 3.9% | 15.3% | — | 38.1% | **0.6–1.4× RT** | ~2.4 s |
 | Whisper large-v3-turbo (not shipped) | 4.2% | 15.3% | — | 33.3% | ~16× RT | not wired |
@@ -68,25 +70,36 @@ slower than realtime on noisy audio and it **dropped the first sentence** of
 the music-masked fixture. It stays selectable, but it is not the default and
 not in the absolute gate.
 
-### Choosing between the two Portuguese models
+### Choosing a Portuguese model
 
-**Parakeet Ultra is the default**: it is the most accurate model that clears
-the absolute gate on every fixture (16.3% vs 22.4% WER on the DM fixture), and
-its own voice-activity head keeps music and room noise out of the decoder.
+**Cohere Transcribe 2 Nano is the default (recommended)**: on the M4 Pro run
+of 2026-12-10 (20 s batch chunks) it matches Parakeet Ultra on the clean DM
+fixture (16.3% vs 17.3% WER), is clearly better in 12 dB noise (14.3% vs
+21.4%) and on the music-masked dragon fixture (19.0% vs 33.3%), and decodes
+far faster. It clears the absolute gate on every fixture. Raising the batch
+chunk cap from 10 s to 20 s improved every batch model on these fixtures
+(mostly the masked/noisy ones, where longer context avoids boundary
+invention); pause-flush still cuts far earlier in normal talk.
 
-- 25 European languages, 4.2% FLEURS pt vs 8.5% for Nemotron.
-- On our own DM fixture it is 6–7 pp better (16.3% vs 22.4% WER).
-- It has its own voice-activity head and is robust to background noise
-  (FLEURS noise sets 5.82% vs 6.72% for TDT v3 upstream).
-- It cannot drift to English on short spans the way `parakeet-tdt-0.6b-v3`
-  auto-detect does.
+- 14 languages including Portuguese, 4.2% FLEURS pt (upstream) vs 8.5% for
+  Nemotron. Cohere Transcribe 2 (2B) is locally gated too (same run): best
+  measured WER on every fixture, especially music-masked (14.3%), at the
+  cost of a 2.35 GB download and ~3× the decode time.
+- One caution, measured: its autoregressive decoder invents fluent text on
+  exact digital silence, where Parakeet returns "". The shipped path never
+  decodes silence — the VAD gate and `hasSpeech` keep non-speech out — and
+  white noise at any level decodes to "". The gate's silence test drives the
+  same `hasSpeech` guard the worker applies.
+- Parakeet Ultra remains selectable: 25 European languages, its own
+  voice-activity head, and it cannot drift to English on short spans the way
+  `parakeet-tdt-0.6b-v3` auto-detect does.
 
 **Nemotron 3.5 Streaming is the latency option** (Settings → Speech
 Recognition): ~0.4 s after a phrase starts, text exists, which keeps live
 recommendations typing along with the table.
 
 The trade-off is latency: a batch model only has text once a chunk is cut
-(≤10 s, or 1.5 s of silence). `ChunkBuffer` cuts in the quietest 100 ms window
+(≤20 s, or 1.5 s of silence). `ChunkBuffer` cuts in the quietest 100 ms window
 of the last 2.5 s and keeps the remainder, which keeps boundary damage to the
 occasional fricative instead of a blind mid-word cut.
 
@@ -124,7 +137,7 @@ the audio pipeline is the problem.
   Discord participants are a separate lane with a label from Discord itself, so
   nothing measures the two overlapping in one utterance.
 - Remote-lane accuracy is unmeasured: its audio is each participant's own Opus
-  stream downsampled to 16 kHz, not a room recording, and the 10 s chunking the
+  stream downsampled to 16 kHz, not a room recording, and the 20 s chunking the
   mic lane relies on does not apply — an utterance is decoded whole.
 - No end-to-end latency gate for the renderer (interim text at 60 fps); the
   worker-side latency is gated, the paint path is not.

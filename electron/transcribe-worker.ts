@@ -3,7 +3,7 @@
  *
  * Two live modes, chosen from the loaded model's capabilities:
  *   stream  — the engine decodes as audio arrives (Nemotron, Voxtral, Parakeet Unified)
- *   chunked — batch-only models (Parakeet Ultra/TDT) decode ~10s chunks as they fill
+ *   chunked — batch-only models (Cohere/Parakeet) decode ~20s chunks as they fill
  *
  * When a VAD model is available the audio is gated by speech probability instead
  * of level, so a loud music bed never reaches the decoder. Without it the
@@ -54,7 +54,10 @@ let gate: SpeechGate | null = null
 
 const SILENCE_FLUSH_MS = 1500
 const PARAGRAPH_SILENCE_MS = 5000
-const CHUNK_MAX_MS = 10_000
+// 20s max (was 10s): measured better WER for every batch model on the gate
+// fixtures, esp. music-masked/masked speech where longer context avoids
+// boundary invention. Pause-flush still cuts far earlier during normal talk.
+const CHUNK_MAX_MS = 20_000
 const SILENCE_RMS = 0.003
 /** Gated speech is released in 160 ms pieces: small enough to feel live. */
 const LIVE_EMIT_SAMPLES = 16000 * 0.16

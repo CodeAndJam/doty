@@ -59,6 +59,9 @@ jobs:
       - name: Download gated models
         run: |
           mkdir -p ~/.doty/models
+          test -s ~/.doty/models/cohere-transcribe-2.0-nano-Q8_0.gguf || \
+            curl -fL --retry 3 -o ~/.doty/models/cohere-transcribe-2.0-nano-Q8_0.gguf \
+              https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q8_0.gguf
           test -s ~/.doty/models/parakeet-ultra-Q8_0.gguf || \
             curl -fL --retry 3 -o ~/.doty/models/parakeet-ultra-Q8_0.gguf \
               https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/main/parakeet-ultra-Q8_0.gguf

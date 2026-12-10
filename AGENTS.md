@@ -169,7 +169,7 @@ pnpm run rebuild
 
 ## Model Files
 
-- Default STT: Parakeet Ultra GGUF (~740 MB), the most accurate European-Portuguese option. Nemotron 3.5 Streaming (~716 MB) is the low-latency alternative; both are selectable in Settings. Downloaded to `~/.doty/models/`.
+- Default STT: Cohere Transcribe 2 Nano GGUF Q8_0 (~528 MB, recommended in Settings); Cohere Transcribe 2 2B Q8_0 (~2.35 GB) is the larger-accuracy option. Parakeet Ultra (~740 MB) and Nemotron 3.5 Streaming (~716 MB, low-latency) remain selectable. Downloaded to `~/.doty/models/`. Requires transcribe-cpp ≥0.6.0 (`cohere_v2` family).
 - Decision model: `d1-omni-600M` exported to ONNX (~1.4 GB), fetched once from the `models-v1` release and run in a worker thread, never on the Electron main thread.
 - Embedder: EmbeddingGemma-2-300M (ONNX q4, ~380 MB) from `onnx-community/embeddinggemma-2-ONNX`, downloaded on first use. Semantic search and the audio lane verdict degrade to keywords/duration when it is absent.
 

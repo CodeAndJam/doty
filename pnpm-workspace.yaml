@@ -4,9 +4,8 @@ minimumReleaseAge: 14400
 minimumReleaseAgeExclude:
   # 14.28.1 ships a security fix; 14.28.0 is deprecated by the maintainers because of it.
   - discord.js
-  # 0.4.2 drops a spurious NeMo padding frame before the parakeet encoder, which
-  # is the model we run by default. Held releases would otherwise hide a
-  # correctness fix for three weeks.
+  # 0.6.0 adds the cohere_v2 family (Cohere Transcribe 2 / 2 Nano), which is
+  # now the default STT model; 0.4.2 also fixed a parakeet mel-padding bug.
   - transcribe-cpp
   - '@transcribe-cpp/*'
 

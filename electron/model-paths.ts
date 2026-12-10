@@ -5,6 +5,8 @@ import { store } from './store'
 
 // ── STT model types ───────────────────────────────────────────────────────────
 export type SttModelType =
+  | 'cohere-transcribe-2-nano'
+  | 'cohere-transcribe-2'
   | 'parakeet-unified-en'
   | 'nemotron-3.5-streaming'
   | 'nemotron-en-streaming'
@@ -34,7 +36,7 @@ export interface SttModelInfo {
 }
 
 /** Doty targets European Portuguese first; override in Settings. */
-export const DEFAULT_STT_MODEL: SttModelType = 'parakeet-ultra'
+export const DEFAULT_STT_MODEL: SttModelType = 'cohere-transcribe-2-nano'
 export const DEFAULT_STT_LANGUAGE = 'pt-PT'
 
 export { MODELS_DIR }
@@ -49,6 +51,33 @@ function isModelFileReady(filename: string): boolean {
 }
 
 export const STT_MODELS: SttModelInfo[] = [
+  {
+    id: 'cohere-transcribe-2-nano',
+    label: 'Cohere Transcribe 2 Nano (recommended)',
+    description:
+      'Recommended default. 14 languages including Portuguese (4.2% FLEURS pt), word timestamps, fast batch decode in 20s chunks.',
+    size: '528 MB',
+    ggufFile: 'cohere-transcribe-2.0-nano-Q8_0.gguf',
+    url: 'https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q8_0.gguf',
+    sha256: '2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89',
+    streaming: false,
+    languages: ['en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh', 'ja', 'ko', 'vi', 'ar'],
+    default: true,
+    isReady: () => isModelFileReady('cohere-transcribe-2.0-nano-Q8_0.gguf'),
+  },
+  {
+    id: 'cohere-transcribe-2',
+    label: 'Cohere Transcribe 2 (2B, best accuracy)',
+    description:
+      '14 languages including Portuguese (3.5% FLEURS pt). Best Cohere accuracy; 2.35 GB and slower to decode.',
+    size: '2.35 GB',
+    ggufFile: 'cohere-transcribe-2.0-Q8_0.gguf',
+    url: 'https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q8_0.gguf',
+    sha256: '5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca',
+    streaming: false,
+    languages: ['en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh', 'ja', 'ko', 'vi', 'ar'],
+    isReady: () => isModelFileReady('cohere-transcribe-2.0-Q8_0.gguf'),
+  },
   {
     id: 'parakeet-unified-en',
     label: 'Parakeet Unified EN (streaming)',
@@ -133,14 +162,13 @@ export const STT_MODELS: SttModelInfo[] = [
   {
     id: 'parakeet-ultra',
     label: 'Parakeet Ultra (multilingual, most accurate)',
-    description: 'Lowest WER for European languages: 4.2% pt, robust to music and noise. 10s chunks, not word-by-word.',
+    description: 'Lowest WER for European languages: 4.2% pt, robust to music and noise. 20s chunks, not word-by-word.',
     size: '740 MB',
     ggufFile: 'parakeet-ultra-Q8_0.gguf',
     url: 'https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/main/parakeet-ultra-Q8_0.gguf',
     sha256: '007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59',
     streaming: false,
     languages: ['en', 'pt', 'es', 'fr', 'de', 'it', 'nl', 'pl', 'ro', 'sv'],
-    default: true,
     isReady: () => isModelFileReady('parakeet-ultra-Q8_0.gguf'),
   },
   {
