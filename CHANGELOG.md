@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.10.0](https://github.com/CodeAndJam/doty/compare/v5.9.1...v5.10.0) (2026-12-10)
+
+
+### Features
+
+* **updates:** show what's new after an update installs ([f0ac469](https://github.com/CodeAndJam/doty/commit/f0ac469637e235235095407481b638d42eb97540))
+
 ## [5.9.1](https://github.com/CodeAndJam/doty/compare/v5.9.0...v5.9.1) (2026-12-10)
 
 
