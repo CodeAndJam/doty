@@ -236,6 +236,7 @@ export default function Settings({
   const [indexStatus, setIndexStatus] = useState<IndexProgress | null>(null)
   const [appVersion, setAppVersion] = useState('')
   const [update, setUpdate] = useState<UpdateState>({ status: 'idle' })
+  const [showChangelog, setShowChangelog] = useState(true)
   const [updateNotice, setUpdateNotice] = useState<string | null>(null)
   const [modelMessage, setModelMessage] = useState<string | null>(null)
   const [contextNotice, setContextNotice] = useState({ id: 0, text: '' })
@@ -381,6 +382,10 @@ export default function Settings({
     window.doty
       .updateState()
       .then(setUpdate)
+      .catch(() => {})
+    window.doty
+      .getChangelogPref()
+      .then(setShowChangelog)
       .catch(() => {})
     const unsubUpdate = window.doty.onUpdateState(setUpdate)
     window.doty.getSfxFolder().then(setSfxFolder)
@@ -1902,6 +1907,22 @@ export default function Settings({
               Updates download in the background and replace the app after it quits. They are only available from the
               installed app, not a development build.
             </p>
+            <label
+              className="flex items-center gap-2 mt-4"
+              style={{ fontSize: '12px', color: '#9d8b66', fontFamily: "'IBM Plex Mono', monospace" }}
+            >
+              <input
+                type="checkbox"
+                checked={showChangelog}
+                aria-label="Show what's new after an update"
+                onChange={(e) => {
+                  setShowChangelog(e.target.checked)
+                  void window.doty.setChangelogPref(e.target.checked).catch(() => {})
+                }}
+                style={{ accentColor: '#d9a441' }}
+              />
+              Show what's new after an update
+            </label>
           </div>
           <div
             role="tabpanel"

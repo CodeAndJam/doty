@@ -97,6 +97,10 @@ export const INVOKE = {
   updateCheck: 'update:check',
   appVersion: 'app:version',
   updateInstall: 'update:install',
+  getChangelog: 'update:get-changelog',
+  dismissChangelog: 'update:dismiss-changelog',
+  getChangelogPref: 'update:get-changelog-pref',
+  setChangelogPref: 'update:set-changelog-pref',
   // Models
   deleteModel: 'model:delete',
   // Debug

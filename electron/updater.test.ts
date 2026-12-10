@@ -10,6 +10,7 @@ import {
   isNewer,
   parseVersion,
   pickDmg,
+  releaseNotesSince,
   sha256File,
 } from './updater'
 
@@ -141,6 +142,37 @@ describe('checkForUpdate', () => {
     const draft = { ...release, draft: true }
     const prerelease = { ...release, tag_name: 'v5.5.0-rc.1', prerelease: true }
     expect(await checkForUpdate('5.3.0', 'arm64', async () => [draft, prerelease])).toBeNull()
+  })
+})
+
+describe('releaseNotesSince', () => {
+  const rel = (tag_name: string, body?: string, extra: object = {}) => ({ tag_name, body, ...extra })
+
+  it('returns (from, current] oldest first, skipping bundles, drafts and futures', () => {
+    const releases = [
+      rel('v5.5.0', 'notes 5.5'),
+      rel('models-v2', 'bundle'),
+      rel('v5.3.0', 'notes 5.3'),
+      rel('v5.4.0', 'notes 5.4'),
+      rel('v5.6.0', 'notes 5.6'),
+      rel('v5.4.5', 'draft notes', { draft: true }),
+      rel('v5.4.1-beta.1', 'prerelease notes', { prerelease: true }),
+    ]
+    expect(releaseNotesSince(releases, '5.3.0', '5.5.0')).toEqual([
+      { version: '5.4.0', body: 'notes 5.4' },
+      { version: '5.5.0', body: 'notes 5.5' },
+    ])
+  })
+
+  it('is empty when the recorded version is current, and skips empty bodies', () => {
+    expect(releaseNotesSince([rel('v5.4.0', 'notes')], '5.4.0', '5.4.0')).toEqual([])
+    expect(releaseNotesSince([rel('v5.4.0', '  '), rel('v5.5.0', 'notes')], '5.3.0', '5.5.0')).toEqual([
+      { version: '5.5.0', body: 'notes' },
+    ])
+  })
+
+  it('shows nothing from the future on a downgrade', () => {
+    expect(releaseNotesSince([rel('v5.5.0', 'notes')], '5.5.0', '5.4.0')).toEqual([])
   })
 })
 

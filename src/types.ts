@@ -263,6 +263,13 @@ export type UpdateState =
   | { status: 'installing'; version: string }
   | { status: 'error'; version: string; error: string }
 
+/** One version's release notes, for the after-update changelog window. */
+export interface ChangelogEntry {
+  version: string
+  /** Release-please markdown from the GitHub release body. */
+  body: string
+}
+
 /** What the Advanced tab needs to explain a machine that misbehaves. */
 export interface DebugState {
   enabled: boolean
@@ -512,6 +519,12 @@ export interface DotyAPI {
     error?: string
   }>
   appVersion: () => Promise<string>
+  /** Notes since the last recorded version, or null when there is nothing to show. */
+  getChangelog: () => Promise<ChangelogEntry[] | null>
+  /** Record this version as seen; `dontShowAgain` also turns the window off. */
+  dismissChangelog: (dontShowAgain: boolean) => Promise<{ ok: boolean }>
+  getChangelogPref: () => Promise<boolean>
+  setChangelogPref: (show: boolean) => Promise<{ ok: boolean }>
   /** Delete a downloaded model; the next use downloads it again. */
   deleteModel: (kind: 'stt' | 'ranker' | 'embedder', id?: string) => Promise<{ ok: boolean; reason?: string }>
   onUpdateState: (cb: (state: UpdateState) => void) => () => void

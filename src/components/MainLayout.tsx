@@ -22,7 +22,8 @@ import {
 import { confidentSfx, mergeSfxCandidates, rankAllSfx } from '../lib/sfxRank'
 import { speakerPrefix } from '../lib/speaker'
 import { stableOrder } from '../lib/stableOrder'
-import type { IndexProgress } from '../types'
+import type { ChangelogEntry, IndexProgress } from '../types'
+import ChangelogWindow from './ChangelogWindow'
 import { EyeIcon, EyeOffIcon, GearIcon } from './Icons'
 import LightPanel from './LightPanel'
 import Settings from './Settings'
@@ -58,6 +59,23 @@ export default function MainLayout() {
   /** The subset the model was sure enough about for autopilot to play unasked. */
   const [sfxAutopilot, setSfxAutopilot] = useState<string[]>([])
   const [showSettings, setShowSettings] = useState(false)
+  /** Notes since the last recorded version; null when nothing to show. */
+  const [changelog, setChangelog] = useState<ChangelogEntry[] | null>(null)
+
+  // After an update installs, main reports the notes since the version that
+  // last ran; the window appears once, whenever the fetch settles.
+  useEffect(() => {
+    let cancelled = false
+    window.doty
+      .getChangelog()
+      .then((entries) => {
+        if (!cancelled && entries && entries.length > 0) setChangelog(entries)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
   /**
    * The master switch, persisted: Doty changes nothing on its own until the DM
    * turns this on, and it stays on (or off) across relaunches.
@@ -1132,6 +1150,16 @@ export default function MainLayout() {
       </div>
 
       <UpdateBar />
+
+      {changelog && (
+        <ChangelogWindow
+          entries={changelog}
+          onClose={(dontShowAgain) => {
+            setChangelog(null)
+            void window.doty.dismissChangelog(dontShowAgain).catch(() => {})
+          }}
+        />
+      )}
 
       {/* Settings modal */}
       {showSettings && (

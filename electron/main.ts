@@ -127,7 +127,16 @@ import * as sessionOps from './sessions'
 import { listSfx } from './sfx-library'
 import { store } from './store'
 import { resolveLanguage } from './stt-language'
-import { bundleFromExecutable, checkForUpdate, createReleasesFetcher, installUpdate, type Release } from './updater'
+import {
+  bundleFromExecutable,
+  type ChangelogEntry,
+  checkForUpdate,
+  createReleasesFetcher,
+  installUpdate,
+  RELEASES_URL,
+  type Release,
+  releaseNotesSince,
+} from './updater'
 import { WavWriter } from './wav-writer'
 
 // ponytail: no aux models needed — transcribe-cpp handles everything in one GGUF
@@ -255,6 +264,40 @@ let pendingRelease: Release | null = null
 
 /** Retrying, ETag-revalidating releases fetch (see updater.ts). */
 const fetchReleases = createReleasesFetcher((url, init) => net.fetch(url, init))
+
+/**
+ * Notes since the last recorded version, computed once per launch. The
+ * stored version advances only on a settled outcome — dismissed, suppressed
+ * by preference, or a successful fetch with nothing to show — so a failed
+ * fetch retries next launch instead of swallowing the window.
+ */
+let changelogPromise: Promise<ChangelogEntry[] | null> | null = null
+
+function pendingChangelog(): Promise<ChangelogEntry[] | null> {
+  changelogPromise ??= (async () => {
+    if (!app.isPackaged) return null
+    const current = app.getVersion()
+    const last = store.get('lastSeenAppVersion', '')
+    if (!last) {
+      // First run of this profile: nothing to diff against, seed silently.
+      store.set('lastSeenAppVersion', current)
+      return null
+    }
+    if (last === current) return null
+    if (!store.get('showChangelogOnUpdate', true)) {
+      store.set('lastSeenAppVersion', current)
+      return null
+    }
+    try {
+      const entries = releaseNotesSince(await fetchReleases(RELEASES_URL), last, current)
+      if (entries.length === 0) store.set('lastSeenAppVersion', current)
+      return entries.length > 0 ? entries : null
+    } catch {
+      return null
+    }
+  })()
+  return changelogPromise
+}
 
 const setUpdateState = (state: UpdateState) => {
   updateState = state
@@ -1854,6 +1897,18 @@ handle(INVOKE.setAutopilotConfig, (_e, config: Record<string, unknown>) => {
 // ── IPC: Updates ──────────────────────────────────────────────────────────────
 
 handle(INVOKE.updateGetState, () => updateState)
+handle(INVOKE.getChangelog, () => pendingChangelog())
+handle(INVOKE.dismissChangelog, (_e, dontShowAgain: boolean) => {
+  store.set('lastSeenAppVersion', app.getVersion())
+  if (dontShowAgain) store.set('showChangelogOnUpdate', false)
+  changelogPromise = null
+  return { ok: true }
+})
+handle(INVOKE.getChangelogPref, () => store.get('showChangelogOnUpdate', true))
+handle(INVOKE.setChangelogPref, (_e, show: boolean) => {
+  store.set('showChangelogOnUpdate', show)
+  return { ok: true }
+})
 handle(INVOKE.updateCheck, () => checkUpdates(true))
 handle(INVOKE.appVersion, () => {
   if (app.isPackaged) return app.getVersion()

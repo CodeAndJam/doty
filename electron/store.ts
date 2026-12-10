@@ -29,6 +29,12 @@ const FIELDS = {
   sttOnboardingSkipped: Schema.Boolean,
   // Verbose logs to ~/.doty/logs/doty.log, for another Mac.
   debugMode: Schema.Boolean,
+  // The newest app version whose "what's new" window was settled (shown or
+  // suppressed); the next update diffs against it.
+  lastSeenAppVersion: Schema.String,
+  // Show the changelog window after an update installs. Off in Settings →
+  // Updates, or via the window's own "Don't show this again".
+  showChangelogOnUpdate: Schema.Boolean,
   // Encrypted via safeStorage, like the light token.
   discordToken: Schema.String,
   lightToken: Schema.String,

@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** Only arm64 DMGs are published: the app itself is arm64-only. */
-const RELEASES_URL = 'https://api.github.com/repos/CodeAndJam/doty/releases?per_page=10'
+export const RELEASES_URL = 'https://api.github.com/repos/CodeAndJam/doty/releases?per_page=10'
 
 export interface Release {
   /** Normalised, without the `v`: what the UI shows. */
@@ -138,25 +138,60 @@ export function createReleasesFetcher(fetchFn: FetchLike, delays: number[] = [80
   }
 }
 
+interface ApiRelease {
+  tag_name?: unknown
+  body?: unknown
+  assets?: ReleaseAsset[]
+  draft?: boolean
+  prerelease?: boolean
+}
+
+/**
+ * Stable app releases only. The repo also publishes model bundles
+ * (`models-v1`); `/releases/latest` would hand one back and hide the next app
+ * release until a newer tag exists, so tags must parse as versions. A draft
+ * or prerelease is not a release a DM should be handed unasked.
+ */
+function stableReleases(releases: ApiRelease[]): ApiRelease[] {
+  return releases.filter(
+    (release) => release && !release.draft && !release.prerelease && parseVersion(String(release.tag_name)),
+  )
+}
+
+/** One version's notes for the after-update window; body is release markdown. */
+export interface ChangelogEntry {
+  version: string
+  body: string
+}
+
+/**
+ * Notes for every stable release in (fromVersion, currentVersion], oldest
+ * first — what changed since the version that last ran. Tags newer than the
+ * running build are excluded, so a downgrade shows nothing from the future.
+ */
+export function releaseNotesSince(releases: unknown, fromVersion: string, currentVersion: string): ChangelogEntry[] {
+  const seen = new Set<string>()
+  const entries: ChangelogEntry[] = []
+  for (const release of stableReleases((Array.isArray(releases) ? releases : []) as ApiRelease[])) {
+    const version = parseVersion(String(release.tag_name))?.join('.')
+    if (!version || seen.has(version)) continue
+    if (!isNewer(version, fromVersion) || isNewer(version, currentVersion)) continue
+    const body = typeof release.body === 'string' ? release.body.trim() : ''
+    if (!body) continue
+    seen.add(version)
+    entries.push({ version, body })
+  }
+  return entries.sort((a, b) => (isNewer(a.version, b.version) ? 1 : isNewer(b.version, a.version) ? -1 : 0))
+}
+
 /** The release to offer, or null when this build is current. Throws when offline. */
 export async function checkForUpdate(
   currentVersion: string,
   arch: string,
   fetchJson: (url: string) => Promise<unknown>,
 ): Promise<Release | null> {
-  const releases = (await fetchJson(RELEASES_URL)) as Array<{
-    tag_name?: unknown
-    assets?: ReleaseAsset[]
-    draft?: boolean
-    prerelease?: boolean
-  }>
-  // The repo also publishes model bundles (`models-v1`). `/releases/latest` would
-  // hand one back and hide the next app release until a newer tag exists, so the
-  // newest tag that parses as a version wins instead. A draft or prerelease is
-  // not a release a DM should be handed unasked.
-  const apps = (Array.isArray(releases) ? releases : []).filter(
-    (release) => !release?.draft && !release?.prerelease && parseVersion(String(release?.tag_name)),
-  )
+  const releases = (await fetchJson(RELEASES_URL)) as ApiRelease[]
+  const apps = stableReleases(Array.isArray(releases) ? releases : [])
   if (apps.length === 0) return null
   const newest = apps.reduce((best, release) =>
     isNewer(String(release.tag_name), String(best.tag_name)) ? release : best,

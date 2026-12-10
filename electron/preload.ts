@@ -213,6 +213,10 @@ const doty = {
   appVersion: () => invoke(INVOKE.appVersion),
   deleteModel: (kind: 'stt' | 'ranker' | 'embedder', id?: string) => invoke(INVOKE.deleteModel, kind, id),
   updateInstall: () => invoke(INVOKE.updateInstall) as Promise<{ ok: boolean; error?: string }>,
+  getChangelog: () => invoke(INVOKE.getChangelog),
+  dismissChangelog: (dontShowAgain: boolean) => invoke(INVOKE.dismissChangelog, dontShowAgain),
+  getChangelogPref: () => invoke(INVOKE.getChangelogPref),
+  setChangelogPref: (show: boolean) => invoke(INVOKE.setChangelogPref, show),
   onUpdateState: (cb: (state: import('../src/types').UpdateState) => void) => subscribe(EVENTS.updateState, cb),
 } satisfies DotyAPI
 

@@ -116,6 +116,8 @@ export const ARGS = {
   [INVOKE.setContext]: Schema.Tuple([ContextConfigSchema]),
   [INVOKE.deleteModel]: Schema.Tuple([Schema.Literals(['stt', 'ranker', 'embedder']), Schema.optional(Schema.String)]),
   [INVOKE.debugSetEnabled]: Schema.Tuple([Schema.Boolean]),
+  [INVOKE.dismissChangelog]: Schema.Tuple([Schema.Boolean]),
+  [INVOKE.setChangelogPref]: Schema.Tuple([Schema.Boolean]),
 }
 
 /** The positional arguments a channel takes, derived from its `ARGS` row. */
