@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.0](https://github.com/CodeAndJam/doty/compare/v5.8.0...v5.9.0) (2026-12-10)
+
+
+### Features
+
+* **stt:** preview-decode batch models so narration types live ([574270b](https://github.com/CodeAndJam/doty/commit/574270b95f6ac353875c894c58efc8b31a9cfdfd))
+
 ## [5.8.0](https://github.com/CodeAndJam/doty/compare/v5.7.0...v5.8.0) (2026-12-10)
 
 
