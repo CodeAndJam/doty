@@ -279,9 +279,26 @@ function pendingChangelog(): Promise<ChangelogEntry[] | null> {
     const current = app.getVersion()
     const last = store.get('lastSeenAppVersion', '')
     if (!last) {
-      // First run of this profile: nothing to diff against, seed silently.
-      store.set('lastSeenAppVersion', current)
-      return null
+      // No recorded version. A brand-new profile seeds silently (nothing to
+      // diff against yet — onboarding has the floor). A profile with setup
+      // already in it predates this feature: show just this version's notes
+      // once, so the update that introduced the window is not itself skipped.
+      // (Onboarding runs before MainLayout mounts, so the onboarding-skip
+      // flag cannot discriminate; the setup keys can.)
+      const preExisting = store.get('musicFolder', '') || store.get('sttModel', '') || store.get('lastSession', '')
+      if (!preExisting || !store.get('showChangelogOnUpdate', true)) {
+        store.set('lastSeenAppVersion', current)
+        return null
+      }
+      try {
+        const entries = releaseNotesSince(await fetchReleases(RELEASES_URL), '0.0.0', current).filter(
+          (entry) => entry.version === current,
+        )
+        if (entries.length === 0) store.set('lastSeenAppVersion', current)
+        return entries.length > 0 ? entries : null
+      } catch {
+        return null
+      }
     }
     if (last === current) return null
     if (!store.get('showChangelogOnUpdate', true)) {

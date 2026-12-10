@@ -21,7 +21,12 @@ has the matching switch to turn it back on.
   the checkbox only controls future versions.
 - **First ever run shows nothing.** With no stored version there is nothing
   to diff against, and onboarding already has the floor. The stored version
-  is seeded silently.
+  is seeded silently. One refinement: a profile that already has setup in
+  it (music folder, speech model, or a past session) predates this feature —
+  the field was never written by older builds — so it shows just the current
+  version's notes once instead of seeding silently and skipping the update
+  that introduced the window. Setup keys discriminate because onboarding
+  (which writes its own skip flag) runs before the main UI mounts.
 - **Range is (lastSeen, current], ascending in data, newest first in the
   window.** Skipped versions (launch skipped a release) each get a section.
   Tags above the running build are excluded, so a downgrade or a stray newer
