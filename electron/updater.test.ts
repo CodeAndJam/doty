@@ -2,7 +2,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { bundleFromExecutable, checkForUpdate, isNewer, parseVersion, pickDmg, sha256File } from './updater'
+import {
+  bundleFromExecutable,
+  checkForUpdate,
+  createReleasesFetcher,
+  type FetchResponseLike,
+  isNewer,
+  parseVersion,
+  pickDmg,
+  sha256File,
+} from './updater'
 
 describe('parseVersion', () => {
   it('reads a plain and a v-prefixed release', () => {
@@ -132,6 +141,71 @@ describe('checkForUpdate', () => {
     const draft = { ...release, draft: true }
     const prerelease = { ...release, tag_name: 'v5.5.0-rc.1', prerelease: true }
     expect(await checkForUpdate('5.3.0', 'arm64', async () => [draft, prerelease])).toBeNull()
+  })
+})
+
+describe('createReleasesFetcher', () => {
+  const fake = (status: number, body?: unknown, headers: Record<string, string> = {}): FetchResponseLike => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => headers[name.toLowerCase()] ?? null },
+    json: async () => body,
+  })
+
+  /** A fetch that plays back `queue` (responses or Errors) and records inits. */
+  const scripted = (queue: Array<FetchResponseLike | Error>) => {
+    const inits: Array<{ headers: Record<string, string> }> = []
+    const fetchFn = async (_url: string, init: { headers: Record<string, string> }) => {
+      inits.push(init)
+      const next = queue.shift()
+      if (!next) throw new Error('script exhausted')
+      if (next instanceof Error) throw next
+      return next
+    }
+    return { fetchFn, inits }
+  }
+
+  it('retries a transient 504 instead of surfacing it', async () => {
+    const { fetchFn, inits } = scripted([fake(504), fake(200, [{ tag_name: 'v5.4.0' }])])
+    const fetchReleases = createReleasesFetcher(fetchFn, [0])
+    await expect(fetchReleases('https://x/releases')).resolves.toEqual([{ tag_name: 'v5.4.0' }])
+    expect(inits).toHaveLength(2)
+  })
+
+  it('retries a dropped connection', async () => {
+    const { fetchFn, inits } = scripted([new Error('socket hang up'), fake(200, [])])
+    const fetchReleases = createReleasesFetcher(fetchFn, [0])
+    await expect(fetchReleases('https://x/releases')).resolves.toEqual([])
+    expect(inits).toHaveLength(2)
+  })
+
+  it('gives up after the retries with an actionable message, not a bare status', async () => {
+    const { fetchFn, inits } = scripted([fake(504), fake(504), fake(504)])
+    const fetchReleases = createReleasesFetcher(fetchFn, [0, 0])
+    await expect(fetchReleases('https://x/releases')).rejects.toThrow(/unavailable right now \(504\)/)
+    expect(inits).toHaveLength(3)
+  })
+
+  it('does not retry a definitive answer', async () => {
+    const { fetchFn, inits } = scripted([fake(404)])
+    const fetchReleases = createReleasesFetcher(fetchFn, [0, 0])
+    await expect(fetchReleases('https://x/releases')).rejects.toThrow('GitHub returned 404')
+    expect(inits).toHaveLength(1)
+  })
+
+  it('names the rate-limit reset instead of a bare 403', async () => {
+    const reset = String(Math.floor(Date.now() / 1000) + 1800)
+    const { fetchFn } = scripted([fake(403, undefined, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset })])
+    const fetchReleases = createReleasesFetcher(fetchFn, [0])
+    await expect(fetchReleases('https://x/releases')).rejects.toThrow(/request limit is used up; try again after/)
+  })
+
+  it('revalidates with the ETag and serves the cache on 304', async () => {
+    const { fetchFn, inits } = scripted([fake(200, [{ tag_name: 'v5.4.0' }], { etag: 'W/"abc"' }), fake(304)])
+    const fetchReleases = createReleasesFetcher(fetchFn, [0])
+    await fetchReleases('https://x/releases')
+    await expect(fetchReleases('https://x/releases')).resolves.toEqual([{ tag_name: 'v5.4.0' }])
+    expect(inits[1].headers['If-None-Match']).toBe('W/"abc"')
   })
 })
 

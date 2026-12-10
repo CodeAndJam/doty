@@ -127,7 +127,7 @@ import * as sessionOps from './sessions'
 import { listSfx } from './sfx-library'
 import { store } from './store'
 import { resolveLanguage } from './stt-language'
-import { bundleFromExecutable, checkForUpdate, installUpdate, type Release } from './updater'
+import { bundleFromExecutable, checkForUpdate, createReleasesFetcher, installUpdate, type Release } from './updater'
 import { WavWriter } from './wav-writer'
 
 // ponytail: no aux models needed — transcribe-cpp handles everything in one GGUF
@@ -253,6 +253,9 @@ let updateState: UpdateState = { status: 'idle' }
 /** The release the bar is offering; the URL never leaves the main process. */
 let pendingRelease: Release | null = null
 
+/** Retrying, ETag-revalidating releases fetch (see updater.ts). */
+const fetchReleases = createReleasesFetcher((url, init) => net.fetch(url, init))
+
 const setUpdateState = (state: UpdateState) => {
   updateState = state
   send(EVENTS.updateState, state)
@@ -278,11 +281,7 @@ async function checkUpdates(manual = false): Promise<CheckResult> {
     return { ok: true, status: 'available', version: pendingRelease.version }
   }
   try {
-    const release = await checkForUpdate(app.getVersion(), process.arch, async (url) => {
-      const response = await net.fetch(url, { headers: { Accept: 'application/vnd.github+json' } })
-      if (!response.ok) throw new Error(`GitHub returned ${response.status}`)
-      return response.json()
-    })
+    const release = await checkForUpdate(app.getVersion(), process.arch, fetchReleases)
     if (!release) return { ok: true, status: 'current' }
     pendingRelease = release
     setUpdateState({ status: 'available', version: release.version, sizeMB: release.sizeMB })

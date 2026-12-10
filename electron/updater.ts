@@ -70,6 +70,74 @@ export function bundleFromExecutable(executable: string): string | null {
   return bundle.endsWith('.app') ? bundle : null
 }
 
+/** The slice of Response the releases fetch uses; `net.fetch` satisfies it. */
+export interface FetchResponseLike {
+  ok: boolean
+  status: number
+  headers: { get(name: string): string | null }
+  json(): Promise<unknown>
+}
+
+export type FetchLike = (url: string, init: { headers: Record<string, string> }) => Promise<FetchResponseLike>
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Releases fetch with the resilience a manual "Check for Updates" click needs.
+ * GitHub intermittently answers the list-releases endpoint with 504 (seen in
+ * the wild; a single attempt surfaced the raw status to the DM), and the
+ * unauthenticated quota is 60 requests/hour per IP. So: retry transient
+ * statuses (429/5xx) with backoff (honouring Retry-After), and revalidate
+ * with If-None-Match — a 304 costs no quota and returns the cached body.
+ */
+export function createReleasesFetcher(fetchFn: FetchLike, delays: number[] = [800, 2400]) {
+  let etag: string | null = null
+  let body: unknown = null
+  let hasBody = false
+
+  return async (url: string): Promise<unknown> => {
+    for (let attempt = 0; ; attempt++) {
+      let response: FetchResponseLike
+      try {
+        response = await fetchFn(url, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            ...(etag ? { 'If-None-Match': etag } : {}),
+          },
+        })
+      } catch (error) {
+        if (attempt >= delays.length) throw error
+        await sleep(delays[attempt])
+        continue
+      }
+      if (response.status === 304 && hasBody) return body
+      if (response.ok) {
+        etag = response.headers.get('etag') ?? etag
+        body = await response.json()
+        hasBody = true
+        return body
+      }
+      if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
+        const reset = Number(response.headers.get('x-ratelimit-reset'))
+        const when = reset
+          ? new Date(reset * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+          : 'later'
+        throw new Error(`GitHub's unauthenticated request limit is used up; try again after ${when}`)
+      }
+      const retryable = [429, 500, 502, 503, 504].includes(response.status)
+      if (!retryable || attempt >= delays.length) {
+        throw new Error(
+          response.status >= 500
+            ? `GitHub is unavailable right now (${response.status}); try again in a few minutes`
+            : `GitHub returned ${response.status}`,
+        )
+      }
+      const retryAfter = Number(response.headers.get('retry-after'))
+      await sleep(retryAfter > 0 ? Math.min(retryAfter * 1000, 15_000) : delays[attempt])
+    }
+  }
+}
+
 /** The release to offer, or null when this build is current. Throws when offline. */
 export async function checkForUpdate(
   currentVersion: string,
