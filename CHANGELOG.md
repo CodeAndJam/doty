@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.1](https://github.com/CodeAndJam/doty/compare/v5.9.0...v5.9.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **updater:** retry transient GitHub 504s and revalidate with ETag ([6a9a92f](https://github.com/CodeAndJam/doty/commit/6a9a92fb6694c5475bd74cbc6f940bf4cd7283b1))
+
 ## [5.9.0](https://github.com/CodeAndJam/doty/compare/v5.8.0...v5.9.0) (2026-12-10)
 
 
