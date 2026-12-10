@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.10.1](https://github.com/CodeAndJam/doty/compare/v5.10.0...v5.10.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **updates:** show the changelog window on the introducing update too ([314d148](https://github.com/CodeAndJam/doty/commit/314d148006db508532f46adbeeb197379cf17a5c))
+
 ## [5.10.0](https://github.com/CodeAndJam/doty/compare/v5.9.1...v5.10.0) (2026-12-10)
 
 
