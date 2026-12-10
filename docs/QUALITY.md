@@ -98,10 +98,15 @@ invention); pause-flush still cuts far earlier in normal talk.
 Recognition): ~0.4 s after a phrase starts, text exists, which keeps live
 recommendations typing along with the table.
 
-The trade-off is latency: a batch model only has text once a chunk is cut
-(≤20 s, or 1.5 s of silence). `ChunkBuffer` cuts in the quietest 100 ms window
-of the last 2.5 s and keeps the remainder, which keeps boundary damage to the
-occasional fricative instead of a blind mid-word cut.
+The trade-off is latency: a batch model only has *committed* text once a
+chunk is cut (≤20 s, or 1.5 s of silence). `ChunkBuffer` cuts in the quietest
+100 ms window of the last 2.5 s and keeps the remainder, which keeps boundary
+damage to the occasional fricative instead of a blind mid-word cut. While
+speech is still accumulating, the worker preview-decodes a snapshot every
+~750 ms as tentative-only text (the Handy live-overlay pattern), so narration
+types live from ~2 s in; preview text is never flushed, and the committed
+decode at the cut is unchanged. Inference is not the lag — measured 5 s of
+audio decodes in ~50 ms (Nano) / ~120 ms (2B) on M4 Pro.
 
 If the typing effect matters more than accuracy, pick Nemotron. The gate
 measures both, and the absolute bar stays on the default so it cannot silently

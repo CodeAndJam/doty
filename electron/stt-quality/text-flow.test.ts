@@ -103,6 +103,16 @@ describe('ChunkBuffer', () => {
     expect(b.pendingSamples).toBe(16000 * 5)
   })
 
+  it('peek returns everything buffered without consuming it', () => {
+    const b = new ChunkBuffer({ maxSamples })
+    b.push(new Float32Array(16000 * 3).fill(0.2))
+    const snap = b.peek()
+    expect(snap.length).toBe(16000 * 3)
+    expect(b.pendingSamples).toBe(16000 * 3)
+    snap[0] = 9 // a copy: mutating it must not reach the buffer
+    expect(b.peek()[0]).toBeCloseTo(0.2)
+  })
+
   it('cuts at the maximum', () => {
     const b = new ChunkBuffer({ maxSamples })
     const loud = new Float32Array(16000 * 5).fill(0.2)

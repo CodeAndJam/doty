@@ -165,6 +165,11 @@ export class ChunkBuffer {
     return this.buf.length
   }
 
+  /** Copy of everything buffered, without consuming it (preview decode). */
+  peek(): Float32Array {
+    return this.buf.slice()
+  }
+
   reset(): void {
     this.buf = new Float32Array(0)
     this.silentRun = 0

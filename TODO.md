@@ -291,6 +291,7 @@
 - [x] STT: 10s chunked live decode for batch models (Parakeet Ultra), quiet-window cuts so no word is split
 - [x] STT: Parakeet Ultra added as the accuracy option (16.3% vs 22.4% WER on the DM fixture)
 - [x] STT: Cohere Transcribe 2 Nano is the default/recommended model and Cohere Transcribe 2 (2B) is selectable (transcribe-cpp 0.6.0, `cohere_v2`); nano gated as the absolute-bar model — matches Parakeet clean, better in noise/music. Its decoder invents text on exact digital silence; VAD + `hasSpeech` keep silence from ever decoding (measured, `docs/QUALITY.md`)
+- [x] STT: batch models preview-decode tentative text while speech accumulates (~750 ms throttle, ≥2 s pending, never flushed) — the Handy live-overlay pattern; committed text still decodes only at a chunk cut, so the merge-before-decode protection (3 s pause flush, no phrase-alone commits) is unchanged. First visible text ~2 s into a phrase vs. pause+3 s before; decode cost is not the lag (Nano: 5 s audio ≈ 50 ms)
 - [x] STT: audio captured while the model loads is replayed instead of dropped
 - [x] `pnpm audit` clean (0 vulns): all deps on current major, 10-day release hold via `minimumReleaseAge`, transitive CVEs pinned via overrides
 - [x] Perf: reranker inference moved off the Electron main thread into a `worker_threads` worker; warmup deferred to idle time

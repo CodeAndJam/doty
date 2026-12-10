@@ -73,6 +73,17 @@ const BATCH_MIN_SAMPLES = 16000 * 2
  * longer and the transcript lags the table.
  */
 const BATCH_FLUSH_MS = 3_000
+/**
+ * Preview decode (the Handy live-overlay feel): while batch speech is still
+ * accumulating, decode a snapshot every ~750 ms and show it as tentative
+ * text only. Inference is not the lag (measured: 5 s of audio decodes in
+ * ~50 ms on the Nano); the wait-to-flush policy is. Preview text is never
+ * flushed to the transcript, so the committed path keeps its merge-before-
+ * decode protection against invented words. The throttle runs from decode
+ * completion, so a slow model (2B) previews at most every ~1.1 s.
+ */
+const PREVIEW_INTERVAL_MS = 750
+let lastPreviewAt = 0
 
 const writer = new LiveWriter()
 const chunks = new ChunkBuffer({
@@ -338,6 +349,26 @@ async function decodeChunk() {
   await decodeBatch(pcm)
 }
 
+/**
+ * Tentative live text during accumulation: decode a snapshot of the pending
+ * buffer and show it, consuming nothing and flushing nothing. Best-effort —
+ * a failed preview must never disturb the session.
+ */
+async function maybePreview() {
+  if (supportsStreaming || !session || chunks.pendingSamples < BATCH_MIN_SAMPLES) return
+  if (Date.now() - lastPreviewAt < PREVIEW_INTERVAL_MS) return
+  const pcm = chunks.peek()
+  if (!hasSpeech(pcm)) return
+  try {
+    const result = await session.run(pcm, language ? { language } : undefined)
+    lastPreviewAt = Date.now() // throttle from completion, not start
+    const text: string = (result?.text ?? '').trim()
+    if (text && plausibleText(text, language)) sendMsg({ type: 'text', committed: '', tentative: text })
+  } catch {
+    /* the committed decode at the pause still produces the text */
+  }
+}
+
 /** Batch decode one piece of audio. */
 async function decodeBatch(pcm: Float32Array) {
   if (!session || pcm.length < 1600) return
@@ -365,6 +396,7 @@ async function decodeGated() {
       chunks.push(pcm)
       if (chunks.ready()) await decodeChunk()
     }
+    await maybePreview()
   }
   if (!closed) return
   if (stream) {
@@ -385,6 +417,7 @@ async function feedAll(samples: Float32Array) {
   }
   chunks.push(samples)
   while (chunks.ready()) await decodeChunk()
+  await maybePreview()
   if (!chunks.ready() && rms(samples) >= SILENCE_RMS) armSilenceTimers()
 }
 
