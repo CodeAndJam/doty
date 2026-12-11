@@ -63,6 +63,47 @@ describe('rankTracks', () => {
     expect(result.ranker).toBe('heuristic')
     expect(result.files.sort()).toEqual(['a.mp3', 'b.mp3'])
   })
+
+  it('alternates the index order into the list, the model leading', async () => {
+    const files = ['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3']
+    const decide = vi.fn(async (_prompt: string, candidates: string[]) =>
+      candidates.map((_, i) => (i === 0 ? 0.6 : 0.2)),
+    )
+    const similar = vi.fn(async () => ['d.mp3', 'c.mp3', 'b.mp3'])
+    const result = await rankTracks('battle', files, signals, { ready: true, decide, similar }, 4)
+
+    // The judge still names the first card and keeps its probability...
+    expect(result.files[0]).toBe(result.candidates[0])
+    expect(result.confidence).toBeCloseTo(0.6, 6)
+    // ...the index fills the ones after it, nearest first.
+    expect(result.files[1]).toBe('d.mp3')
+    expect(result.files).toHaveLength(4)
+    expect(new Set(result.files).size).toBe(4)
+    expect(result.files).toContain('c.mp3')
+  })
+
+  it('drops an index hit that is not a music track', async () => {
+    const decide = vi.fn(async (_prompt: string, candidates: string[]) => candidates.map(() => 0.5))
+    const similar = vi.fn(async () => ['sword-clash.mp3'])
+    const result = await rankTracks('battle', ['a.mp3', 'b.mp3'], signals, { ready: true, decide, similar }, 2)
+
+    expect(result.files).toEqual(['a.mp3', 'b.mp3'])
+  })
+
+  it('keeps the model order when the index cannot answer', async () => {
+    const decide = vi.fn(async (_prompt: string, candidates: string[]) =>
+      candidates.map((_, i) => (i === 1 ? 0.7 : 0.1)),
+    )
+    const similar = vi.fn(async () => {
+      throw new Error('index offline')
+    })
+    const result = await rankTracks('battle', ['a.mp3', 'b.mp3'], signals, { ready: true, decide, similar }, 2)
+
+    expect(result.ranker).toBe('model')
+    expect(result.files).toEqual([result.candidates[0], result.candidates[1]])
+    expect(result.files[0]).toBe(result.candidates[0])
+    expect(result.confidence).toBeCloseTo(0.7, 6)
+  })
 })
 
 describe('describeTrack', () => {

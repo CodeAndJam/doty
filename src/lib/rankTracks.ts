@@ -18,7 +18,11 @@ export interface RankSignals {
 
 export interface RankResult {
   files: string[]
-  /** Every candidate the model ranked, best first: what the UI lists in full. */
+  /**
+   * The list the UI shows in full, best first: the model's order with index hits
+   * alternated in, at most `RERANK_CANDIDATES`. A track the index found outside
+   * the twenty the model ranked has no probability.
+   */
   candidates: string[]
   /** Probability of the first file: what autopilot thresholds. */
   confidence: number
@@ -34,6 +38,11 @@ export interface RankDeps {
   ready: boolean
   /** Calibrated probabilities, one per candidate, in the order given. */
   decide?: (prompt: string, candidates: string[]) => Promise<number[]>
+  /**
+   * The retrieval index's order for the same words, nearest first. Optional, and
+   * empty when the embedder is missing or the lane is not fully indexed.
+   */
+  similar?: (prompt: string) => Promise<string[]>
 }
 
 /**
@@ -42,6 +51,37 @@ export interface RankDeps {
  * raising this needs a re-export, while a smaller library simply passes fewer.
  */
 const RERANK_CANDIDATES = 20
+
+/**
+ * How deep the caller should ask the index for its order. Twelve is where the
+ * alternation below still reaches the fifth card; deeper only lengthens a list
+ * the panel cuts at twenty anyway.
+ */
+export const INDEX_DEPTH = 12
+
+/**
+ * The list the DM scrolls: the model's order and the index's order, alternating,
+ * the model first. Measured on the labelled set, the DM's pick lands in the top
+ * five 10 times against the model's 7 — the judge is better at the single best
+ * answer, the index is better at the family around it, and a suggestion column
+ * wants both. Autopilot is unaffected: it reads the first entry and the model's
+ * probabilities, which this does not reorder.
+ */
+export function interleave(modelOrder: string[], indexOrder: string[], limit: number): string[] {
+  const out: string[] = []
+  for (let depth = 0; out.length < limit; depth++) {
+    let added = false
+    for (const list of [modelOrder, indexOrder]) {
+      const next = list.slice(depth).find((file) => !out.includes(file))
+      if (next && out.length < limit) {
+        out.push(next)
+        added = true
+      }
+    }
+    if (!added) break
+  }
+  return out
+}
 
 // One describer for both processes: the main process embeds with it, the renderer
 // ranks with it, and a track means the same thing to both.
@@ -89,18 +129,35 @@ export async function rankTracks(
 
   try {
     const candidates = candidateSet(recentPrompt, files, metadata, RERANK_CANDIDATES, tagsMap, playFrequencies)
-    const probabilities = await deps.decide(
-      recentPrompt,
-      candidates.map((file) => describeTrack(file, metadata[file], tagsMap[file])),
-    )
+    // The index answers in parallel: same wall clock as the model alone, and a
+    // failed lookup costs the list nothing.
+    const [nearest, probabilities] = await Promise.all([
+      deps.similar ? deps.similar(recentPrompt).catch(() => []) : Promise.resolve<string[]>([]),
+      deps.decide(
+        recentPrompt,
+        candidates.map((file) => describeTrack(file, metadata[file], tagsMap[file])),
+      ),
+    ])
 
     const ranked = candidates
       .map((file, i) => ({ file, probability: probabilities[i] ?? 0 }))
       .sort((a, b) => b.probability - a.probability)
 
+    // An effect can never be a bed, so an index hit from the effects shelf is
+    // dropped here. A hit outside the twenty the model ranked is kept: that is
+    // the recall the prefilter cannot offer, and autopilot still reads only the
+    // first card.
+    const playable = new Set(files)
+    const fromIndex = nearest.filter((file) => playable.has(file))
+    const ordered = interleave(
+      ranked.map((entry) => entry.file),
+      fromIndex,
+      RERANK_CANDIDATES,
+    )
+
     return {
-      files: ranked.slice(0, count).map((entry) => entry.file),
-      candidates: ranked.map((entry) => entry.file),
+      files: ordered.slice(0, count),
+      candidates: ordered,
       // The model's probabilities are already calibrated: no softmax over them.
       confidence: ranked[0]?.probability ?? 0,
       choiceConfidence: choiceConfidence(probabilities),

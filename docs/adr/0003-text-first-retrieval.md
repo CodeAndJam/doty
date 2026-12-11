@@ -75,3 +75,21 @@ match is a fact and not an opinion.
 The SFX index is built from names, categories and tags, never from the audio encoder: the
 cross-modal alignment above (~0.65) is too weak to be a default. Folders remain in `describeTrack`
 as scene taxonomy even though the lane is a label — the path still names the DM's own vocabulary.
+
+## Update (2026-12-11) — cosine joins the suggestion list, never the judgement
+
+The decider and the index were graded on the same 26 labelled rows, matched for
+cost (`pnpm ranker:eval`). Cosine is **worse as a judge** — top-1 22.7% against
+the model's 31.8%, and of the moments each was most sure about, 2 of 7 actions
+were the DM's pick against 4 of 7 — and **better as a list**: its top-3 contains
+the pick 50% of the time against 31.8%. So the model keeps the first card and the
+judgement, and the index fills the cards after it; the DM's pick is on the first
+screen 10 times in 26 instead of 7. See `docs/specs/embedding-suggestions.md`.
+
+The prefilter stays keyword-first. Merging the index into its twenty slots was
+measured too and lost recall (21/26 offered against 22/26), and every
+slot-for-slot replacement did worse still. The union of the two lists offers all
+26 picks, so the ceiling here is the twenty baked into the exported graph, not
+the matcher: a re-export at 28–32 options is the change that would move recall,
+and it should be judged on its own.
+

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { type RankerType, rankTracks } from '../lib/rankTracks'
+import { INDEX_DEPTH, type RankerType, rankTracks } from '../lib/rankTracks'
 
 export type { RankerType } from '../lib/rankTracks'
 
@@ -81,7 +81,16 @@ export function useRanker() {
       transcript,
       files,
       { metadata, tagsMap, playFrequencies },
-      { ready, decide: window.doty.rankerDecide },
+      {
+        ready,
+        decide: window.doty.rankerDecide,
+        // The same index the search box uses, in the same words. Text mode means
+        // the lane is not fully embedded, and a keyword list is not a recall layer.
+        similar: async (text) => {
+          const found = await window.doty.librarySearch(text, 'music', INDEX_DEPTH).catch(() => null)
+          return found?.mode === 'semantic' ? found.items.map((item) => item.key) : []
+        },
+      },
       count,
     )
 
