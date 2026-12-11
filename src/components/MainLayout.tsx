@@ -19,7 +19,7 @@ import {
   shouldRecommend,
   waitBeforeRecommending,
 } from '../lib/recommendCadence'
-import { confidentSfx, mergeSfxCandidates, rankAllSfx } from '../lib/sfxRank'
+import { confidentSfx, mergeCandidates, rankAllSfx } from '../lib/sfxRank'
 import { speakerPrefix } from '../lib/speaker'
 import { stableOrder } from '../lib/stableOrder'
 import type { ChangelogEntry, IndexProgress } from '../types'
@@ -81,6 +81,8 @@ export default function MainLayout() {
    * turns this on, and it stays on (or off) across relaunches.
    */
   const [autopilotEnabled, setAutopilotEnabled] = useState(false)
+  /** Whether the decision model ranks the shelves; the DM's pick, read from Autopilot config. */
+  const decisionModelRef = useRef(true)
   const [musicFolder, setMusicFolder] = useState('')
   const [micDeviceId, setMicDeviceId] = useState<string | undefined>(
     () => localStorage.getItem(MIC_STORAGE_KEY) ?? undefined,
@@ -282,7 +284,17 @@ export default function MainLayout() {
   useEffect(() => {
     window.doty.getRecommendationCount().then(setRecommendCount)
     window.doty.getSfxRecommendationCount().then(setSfxRecommendCount)
-    window.doty.getAutopilotConfig().then((cfg) => setAutopilotEnabled(cfg.enabled))
+    window.doty.getAutopilotConfig().then((cfg) => {
+      setAutopilotEnabled(cfg.enabled)
+      decisionModelRef.current = cfg.useDecisionModel
+    })
+  }, [])
+
+  /** Settings can turn the decision model off; the next shelf must know. */
+  const refreshDecisionModel = useCallback(() => {
+    window.doty.getAutopilotConfig().then((cfg) => {
+      decisionModelRef.current = cfg.useDecisionModel
+    })
   }, [])
 
   // Load sessions and restore last active session on mount
@@ -413,7 +425,7 @@ export default function MainLayout() {
         'chars, preview:',
         recentTranscript.slice(0, 80),
       )
-      const result = await recommendRef.current(state, files, recommendCountRef.current)
+      const result = await recommendRef.current(state, files, recommendCountRef.current, decisionModelRef.current)
       // The DM prompt owns the shelf while it is set. An answer that started
       // earlier may still land later; it only loses to a newer answer of the same
       // kind, so the list can refine but never revert.
@@ -486,7 +498,7 @@ export default function MainLayout() {
     const hits = query.trim() ? await window.doty.librarySearch(query, 'sfx', count).catch(() => null) : null
     const byFile = new Map(sfxList.map((s) => [s.filename, s.id]))
     const nearest = (hits?.items ?? []).map((hit) => byFile.get(hit.absolute)).filter((id): id is string => !!id)
-    const candidates = mergeSfxCandidates(nearest, results, count)
+    const candidates = mergeCandidates(nearest, results, count)
     console.log('[sfx-recommend] candidates:', candidates.length, { nearest, heuristic: results })
     // An older run may not paint over a newer one, and only the run that painted
     // the shortlist may apply its own model ranking.
@@ -545,7 +557,7 @@ export default function MainLayout() {
           transcriptChars: budget.rankerChars,
         })
         console.log('[recommend] DM: combined query:', combined.length, 'chars, count:', recommendCountRef.current)
-        const result = await recommendRef.current(combined, files, recommendCountRef.current)
+        const result = await recommendRef.current(combined, files, recommendCountRef.current, decisionModelRef.current)
         if (run < lastDmApplied.current) return
         lastDmApplied.current = run
         console.log('[recommend] DM: results:', result.files.length, result.files, 'confidence:', result.confidence)
@@ -907,10 +919,10 @@ export default function MainLayout() {
               }}
               title={
                 rankerDownloading
-                  ? 'The decision model is downloading. Recommendations use keywords until it lands.'
+                  ? 'The decision model is downloading. Suggestions follow the track index until it lands, keywords without it.'
                   : modelStatus === 'error'
-                    ? 'The decision model failed to load. Recommendations use keywords until it is installed in Settings.'
-                    : 'The decision model is not installed. Recommendations use heuristics until it is.'
+                    ? 'The decision model failed to load. Suggestions follow the track index until it is installed in Settings, keywords without it.'
+                    : 'The decision model is not installed. Suggestions follow the track index, keywords where the index cannot answer.'
               }
             >
               {rankerDownloading
@@ -1165,7 +1177,10 @@ export default function MainLayout() {
       {showSettings && (
         <Settings
           initialSection={settingsSection}
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            setShowSettings(false)
+            refreshDecisionModel()
+          }}
           onFolderChange={setMusicFolder}
           onMicChange={(id) => {
             if (id) localStorage.setItem(MIC_STORAGE_KEY, id)

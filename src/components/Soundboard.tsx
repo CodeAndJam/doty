@@ -1112,7 +1112,9 @@ export default function Soundboard({
                       ? `At a track boundary autopilot changes the cue only when the top pick is clearly ahead; otherwise the current cue repeats. It cuts a track short only when the scene changes categorically and the top pick passes ${Math.round(
                           autopilot.config.confidenceThreshold * 100,
                         )}% with a clear margin.`
-                      : 'The decision model is not installed, so autopilot follows keyword scores, not calibrated confidence. Install it in Settings for automatic changes.'
+                      : lastRanker === 'embeddings'
+                        ? `The decision model is off, so the track index draws the shelf. Autopilot holds: an index rank says which track is nearest the words, not how sure it is. Turn the decision model back on in Settings → Director for automatic changes.`
+                        : 'The decision model is not installed, so autopilot follows keyword scores, not calibrated confidence. Install it in Settings for automatic changes.'
                   }
                   className="shrink-0 whitespace-nowrap"
                   style={{
@@ -1124,7 +1126,11 @@ export default function Soundboard({
                     letterSpacing: '0.1em',
                   }}
                 >
-                  {lastRanker === 'model' ? 'AUTO · when sure' : 'AUTO · keywords'}
+                  {lastRanker === 'model'
+                    ? 'AUTO · when sure'
+                    : lastRanker === 'embeddings'
+                      ? 'AUTO · index'
+                      : 'AUTO · keywords'}
                 </span>
               )}
               <span style={{ color: '#9d8b66', marginLeft: '2px' }}>

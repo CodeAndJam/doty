@@ -162,9 +162,27 @@
       `byHeuristic` on a ranker error, but `session:sfx-rank`'s caller does not,
       so that decision comes first. Memory is not the limit (~4 KB per job).
 - [ ] Ranking recall: 84.6% of the DM's picks are among the twenty offered (was
-      92% before the energy fix). Candidate sets are keyword-first; semantic
-      retrieval is indexed but not merged into the prefilter. This is the next
-      lever — a track that is not offered cannot be chosen.
+      92% before the energy fix). Candidate sets are keyword-first. Measured
+      2026-12-11: merging the semantic index into the twenty *loses* recall
+      (21/26), and slot-for-slot replacement is worse still; the union of both
+      lists offers all 26, so the ceiling is the twenty baked into the exported
+      graph. What did ship is the suggestion list: index order interleaved after
+      the model's first card, pick on the first screen 10/26 against 7/26
+      (`docs/specs/embedding-suggestions.md`). Next lever is a graph re-export at
+      28–32 options, judged on offered share and top-1 together.
+- [ ] Ranker: the director's bar is above the model's ceiling. Every one of the
+      26 labelled rows reads `hold` at a boundary, because the 20-way softmax
+      tops out at 8–31% while the policy wants 40% (30% categorical). Cosine was
+      measured as the replacement and is worse (2/7 acted right against 4/7).
+      The open question is `D1Omni.score()`, which was written for exactly this
+      ("is this good, not is this the least bad of twenty") and is not on the
+      director's path: one level per candidate, order-independent, but one pass
+      each. Measure its calibration before touching the thresholds.
+- [ ] Index mode: with the decision model off, `librarySearch` returns an order
+      and no scores, so the shelf reports confidence 0 and autopilot holds. Give
+      the search result a per-item cosine and calibrate a bar on the labelled
+      rows before letting index mode act on its own — until then the DM clicks
+      and nothing plays unasked.
 - [ ] Ranking: acceptable-set labels. The harness accepts them but every existing
       label is a single pick, which is why top-1 31.8% understates a model whose
       alternatives are often defensible. Label a few rows with more than one

@@ -56,6 +56,8 @@ const FIELDS = {
   autopilotEnabled: Schema.Boolean,
   autopilotMusicEnabled: Schema.Boolean,
   autopilotSfxEnabled: Schema.Boolean,
+  /** Off, the retrieval index draws the shelf and no decision model is loaded. */
+  useDecisionModel: Schema.Boolean,
   autopilotConfidenceThreshold: Schema.Number,
   autopilotCrossfadeDuration: Schema.Number,
   autopilotMusicCooldown: Schema.Number,

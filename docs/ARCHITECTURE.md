@@ -154,7 +154,10 @@ flowchart TD
   MODEL -->|yes| RKP[ranker-worker: d1-omni<br/>rank prompt against 20 descriptions]
   RKP --> PROB[calibrated probabilities<br/>ranker = model]
 
+  RANK -.->|same words, in parallel| IDX[librarySearch<br/>cosine over track_vectors]
+  IDX -.->|alternated after the first card| UI
   PROB --> UI[Recommendation list + confidence]
+  HEUR --> UI
   UI --> NEAR{track ending in ≤ 21 s?}
   NEAR -->|no| WAIT[wait]
   NEAR -->|yes| EVAL[sessionEvaluate]
@@ -187,6 +190,21 @@ The session file is read when a session is opened, never once per decision.
 Suggestions never stop. A manual pick is a label recorded in
 `session_preferences`; it does not silence the ranker, and it never causes a
 mid-track cut.
+
+The column the DM reads carries **two orders, not one**. The model keeps the
+first card and the judgement — it is the better judge of the single best answer
+(31.8% top-1 against cosine's 22.7%) — and the retrieval index, asked in
+parallel for the same words, fills the cards after it, because it is the better
+list (top-3 50% against 31.8%). Interleaved, the DM's pick is on the first
+screen 10 times in 26 instead of 7. Nothing about autopilot changes: the policy
+still reads the first entry and the model's probability. See
+`docs/specs/embedding-suggestions.md`.
+
+With the decision model **off** — the DM's switch, or the model never installed
+— the index order *is* the shelf, keywords fill the rest, and the ranker reads
+`embeddings`. Its confidence is zero, so autopilot holds rather than acting on
+an order that is not a probability: a DM who wants no model gets the index's
+findability without unasked changes.
 
 ## Library, index and search
 
