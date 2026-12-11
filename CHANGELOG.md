@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.11.0](https://github.com/CodeAndJam/doty/compare/v5.10.1...v5.11.0) (2026-12-11)
+
+
+### Features
+
+* **ranker:** interleave the index order into the suggestion list ([#168](https://github.com/CodeAndJam/doty/issues/168)) ([4faad88](https://github.com/CodeAndJam/doty/commit/4faad88c28dcfaae8b2489e6e7b184c1d471a2ce))
+
 ## [5.10.1](https://github.com/CodeAndJam/doty/compare/v5.10.0...v5.10.1) (2026-12-10)
 
 
