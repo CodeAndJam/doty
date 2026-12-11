@@ -206,7 +206,7 @@ export interface SfxPlaybackChannel {
 
 export interface DecisionLogEntry {
   timestamp: number
-  ranker: 'model' | 'heuristic' | null
+  ranker: 'model' | 'embeddings' | 'heuristic' | null
   confidence: number
   topTrack: string | null
   transcriptSnippet: string

@@ -67,35 +67,38 @@ export function useRanker() {
     return unsub
   }, [])
 
-  const recommend = useCallback(async (transcript: string, files: string[], count = 5): Promise<RecommendResult> => {
-    if (files.length === 0) {
-      return { files: [], candidates: [], confidence: 0, choiceConfidence: 0, probabilities: {}, ranker: null }
-    }
+  const recommend = useCallback(
+    async (transcript: string, files: string[], count = 5, modelEnabled = true): Promise<RecommendResult> => {
+      if (files.length === 0) {
+        return { files: [], candidates: [], confidence: 0, choiceConfidence: 0, probabilities: {}, ranker: null }
+      }
 
-    const { metadata, tagsMap, playFrequencies } = await window.doty.recommendSignals()
+      const { metadata, tagsMap, playFrequencies } = await window.doty.recommendSignals()
 
-    const ready = _currentStatus === 'ready'
-    if (!ready) requestWarmup(setModelStatus)
+      const ready = modelEnabled && _currentStatus === 'ready'
+      if (modelEnabled && !ready) requestWarmup(setModelStatus)
 
-    const result = await rankTracks(
-      transcript,
-      files,
-      { metadata, tagsMap, playFrequencies },
-      {
-        ready,
-        decide: window.doty.rankerDecide,
-        // The same index the search box uses, in the same words. Text mode means
-        // the lane is not fully embedded, and a keyword list is not a recall layer.
-        similar: async (text) => {
-          const found = await window.doty.librarySearch(text, 'music', INDEX_DEPTH).catch(() => null)
-          return found?.mode === 'semantic' ? found.items.map((item) => item.key) : []
+      const result = await rankTracks(
+        transcript,
+        files,
+        { metadata, tagsMap, playFrequencies },
+        {
+          ready,
+          decide: window.doty.rankerDecide,
+          // The same index the search box uses, in the same words. Text mode means
+          // the lane is not fully embedded, and a keyword list is not a recall layer.
+          similar: async (text) => {
+            const found = await window.doty.librarySearch(text, 'music', INDEX_DEPTH).catch(() => null)
+            return found?.mode === 'semantic' ? found.items.map((item) => item.key) : []
+          },
         },
-      },
-      count,
-    )
+        count,
+      )
 
-    return result
-  }, [])
+      return result
+    },
+    [],
+  )
 
   return { recommend, modelStatus }
 }

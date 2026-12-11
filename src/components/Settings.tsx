@@ -231,6 +231,8 @@ export default function Settings({
   const [autopilotEnabled, setAutopilotEnabled] = useState(false)
   const [autopilotMusic, setAutopilotMusic] = useState(true)
   const [autopilotSfx, setAutopilotSfx] = useState(true)
+  /** Whether the decision model ranks the shelves (Autopilot → Director). */
+  const [decisionModel, setDecisionModel] = useState(true)
   const [sttModel, setSttModel] = useState('parakeet')
   const [sttLanguage, setSttLanguage] = useState('auto')
   const [indexStatus, setIndexStatus] = useState<IndexProgress | null>(null)
@@ -430,6 +432,7 @@ export default function Settings({
       setAutopilotEnabled(cfg.enabled)
       setAutopilotMusic(cfg.musicEnabled)
       setAutopilotSfx(cfg.sfxEnabled)
+      setDecisionModel(cfg.useDecisionModel)
     })
 
     const unsubProgress = window.doty.onScanProgress((p) => {
@@ -1506,6 +1509,40 @@ export default function Settings({
             aria-labelledby={`settings-tab-director`}
             hidden={section !== 'director'}
           >
+            {/* Which ranker draws the shelf */}
+            <div className="mb-5">
+              <button
+                type="button"
+                data-testid="decision-model-toggle"
+                aria-pressed={decisionModel}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const next = !decisionModel
+                  setDecisionModel(next)
+                  window.doty.setAutopilotConfig({ useDecisionModel: next })
+                }}
+                className="flex items-center gap-2"
+                style={{
+                  fontSize: '12px',
+                  fontFamily: "'IBM Plex Mono', monospace",
+                  color: decisionModel ? '#d9a441' : '#9d8b66',
+                }}
+              >
+                <div
+                  className="w-3 h-3 border"
+                  style={{
+                    borderColor: decisionModel ? '#d9a441' : '#9d8b66',
+                    background: decisionModel ? '#d9a441' : 'transparent',
+                  }}
+                />
+                Decision model
+              </button>
+              <p style={{ fontSize: '14px', color: '#9d8b66', marginTop: '4px', fontFamily: "'Crimson Text', serif" }}>
+                {decisionModel
+                  ? 'The decision model judges the shelf, and the track index fills the cards behind it.'
+                  : 'The track index draws the shelf alone. Autopilot holds, because an index rank is not a probability.'}
+              </p>
+            </div>
             {/* Recommendation count */}
             <div className="mb-5">
               <Label>Recommendations</Label>

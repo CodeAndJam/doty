@@ -178,6 +178,11 @@
       ("is this good, not is this the least bad of twenty") and is not on the
       director's path: one level per candidate, order-independent, but one pass
       each. Measure its calibration before touching the thresholds.
+- [ ] Index mode: with the decision model off, `librarySearch` returns an order
+      and no scores, so the shelf reports confidence 0 and autopilot holds. Give
+      the search result a per-item cosine and calibrate a bar on the labelled
+      rows before letting index mode act on its own — until then the DM clicks
+      and nothing plays unasked.
 - [ ] Ranking: acceptable-set labels. The harness accepts them but every existing
       label is a single pick, which is why top-1 31.8% understates a model whose
       alternatives are often defensible. Label a few rows with more than one

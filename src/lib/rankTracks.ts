@@ -6,9 +6,10 @@
 import type { TrackMeta } from '../types'
 import { choiceConfidence } from './confidence'
 import { candidateSet, heuristicRecommend } from './heuristicRecommend'
+import { mergeCandidates } from './sfxRank'
 import { trackKindOf } from './trackKind'
 
-export type RankerType = 'model' | 'heuristic' | null
+export type RankerType = 'model' | 'embeddings' | 'heuristic' | null
 
 export interface RankSignals {
   metadata: Record<string, TrackMeta>
@@ -101,18 +102,6 @@ export async function rankTracks(
   }
 
   const { metadata, tagsMap, playFrequencies } = signals
-  const byHeuristic = (text: string, limit = count): RankResult => {
-    const result = heuristicRecommend(text, files, metadata, limit, tagsMap, playFrequencies)
-    // A keyword score is not a probability, so there is nothing to show per option.
-    return {
-      files: result.files,
-      candidates: result.files,
-      confidence: result.confidence,
-      choiceConfidence: 0,
-      probabilities: {},
-      ranker: 'heuristic',
-    }
-  }
 
   // An effect can never fit a scene: it is seconds long and it is not a bed.
   // `lane` is the resolved label from main; the classifier is only the fallback
@@ -125,14 +114,51 @@ export async function rankTracks(
   // The caller composes the state within the DM's context budget; cutting it
   // again here would silently drop the head of the hint.
   const recentPrompt = prompt.trim()
-  if (!deps.ready || !deps.decide || !recentPrompt) return byHeuristic(prompt)
+
+  // Started before the model question so it costs no extra wall clock; the
+  // fallback awaits it, the model path awaits it beside the decision pass.
+  const nearestTask =
+    deps.similar && recentPrompt ? deps.similar(recentPrompt).catch(() => []) : Promise.resolve<string[]>([])
+
+  /**
+   * No decision model: the index orders the list when it can, keywords fill the
+   * rest. The index returns an order and not a probability, so `confidence` stays
+   * zero and autopilot holds — an unasked change on an uncalibrated number is the
+   * one thing worse than a suggestion the DM has to click.
+   */
+  const byFallback = async (text: string, limit = count): Promise<RankResult> => {
+    const result = heuristicRecommend(text, files, metadata, limit, tagsMap, playFrequencies)
+    const nearest = (await nearestTask).filter((file) => files.includes(file))
+    if (nearest.length === 0) {
+      // A keyword score is not a probability, so there is nothing to show per option.
+      return {
+        files: result.files,
+        candidates: result.files,
+        confidence: result.confidence,
+        choiceConfidence: 0,
+        probabilities: {},
+        ranker: 'heuristic',
+      }
+    }
+    const ordered = mergeCandidates(nearest, result.files, limit).slice(0, limit)
+    return {
+      files: ordered,
+      candidates: ordered,
+      confidence: 0,
+      choiceConfidence: 0,
+      probabilities: {},
+      ranker: 'embeddings',
+    }
+  }
+
+  if (!deps.ready || !deps.decide || !recentPrompt) return byFallback(prompt)
 
   try {
     const candidates = candidateSet(recentPrompt, files, metadata, RERANK_CANDIDATES, tagsMap, playFrequencies)
     // The index answers in parallel: same wall clock as the model alone, and a
     // failed lookup costs the list nothing.
     const [nearest, probabilities] = await Promise.all([
-      deps.similar ? deps.similar(recentPrompt).catch(() => []) : Promise.resolve<string[]>([]),
+      nearestTask,
       deps.decide(
         recentPrompt,
         candidates.map((file) => describeTrack(file, metadata[file], tagsMap[file])),
@@ -166,6 +192,6 @@ export async function rankTracks(
     }
   } catch (e) {
     console.error('[ranker] rank error:', e)
-    return byHeuristic(prompt)
+    return byFallback(prompt)
   }
 }

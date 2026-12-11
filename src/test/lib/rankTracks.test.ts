@@ -104,6 +104,38 @@ describe('rankTracks', () => {
     expect(result.files[0]).toBe(result.candidates[0])
     expect(result.confidence).toBeCloseTo(0.7, 6)
   })
+
+  it('draws the shelf from the index when the model is off', async () => {
+    const decide = vi.fn()
+    const similar = vi.fn(async () => ['sword-clash.mp3', 'c.mp3', 'b.mp3'])
+    const result = await rankTracks(
+      'battle',
+      ['a.mp3', 'b.mp3', 'c.mp3'],
+      signals,
+      {
+        ready: false,
+        decide,
+        similar,
+      },
+      3,
+    )
+
+    expect(result.ranker).toBe('embeddings')
+    // The index leads, an effect is not a bed, and keywords fill what is left.
+    expect(result.files.slice(0, 2)).toEqual(['c.mp3', 'b.mp3'])
+    expect(result.files).not.toContain('sword-clash.mp3')
+    // An index rank is not a probability: autopilot must not act on it.
+    expect(result.confidence).toBe(0)
+    expect(result.probabilities).toEqual({})
+    expect(decide).not.toHaveBeenCalled()
+  })
+
+  it('reports keywords when neither the model nor the index can answer', async () => {
+    const result = await rankTracks('battle', ['a.mp3', 'b.mp3'], signals, { ready: false })
+
+    expect(result.ranker).toBe('heuristic')
+    expect(result.files.sort()).toEqual(['a.mp3', 'b.mp3'])
+  })
 })
 
 describe('describeTrack', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { confidentSfx, mergeSfxCandidates, rankAllSfx, SFX_MIN_PROBABILITY } from '../../lib/sfxRank'
+import { confidentSfx, mergeCandidates, rankAllSfx, SFX_MIN_PROBABILITY } from '../../lib/sfxRank'
 
 describe('confidentSfx', () => {
   it('fires only effects the model is nearly certain about', () => {
@@ -29,13 +29,13 @@ describe('confidentSfx', () => {
   })
 })
 
-describe('mergeSfxCandidates', () => {
+describe('mergeCandidates', () => {
   it('puts the index answer first and keeps the keywords behind it', () => {
-    expect(mergeSfxCandidates(['wind.mp3'], ['roar.mp3'], 5)).toEqual(['wind.mp3', 'roar.mp3'])
+    expect(mergeCandidates(['wind.mp3'], ['roar.mp3'], 5)).toEqual(['wind.mp3', 'roar.mp3'])
   })
 
   it('does not offer the same effect twice', () => {
-    expect(mergeSfxCandidates(['wind.mp3', 'rain.mp3'], ['rain.mp3', 'roar.mp3'], 5)).toEqual([
+    expect(mergeCandidates(['wind.mp3', 'rain.mp3'], ['rain.mp3', 'roar.mp3'], 5)).toEqual([
       'wind.mp3',
       'rain.mp3',
       'roar.mp3',
@@ -43,7 +43,7 @@ describe('mergeSfxCandidates', () => {
   })
 
   it('stops at twice the column, which is what the model can rank', () => {
-    expect(mergeSfxCandidates(['a', 'b', 'c'], ['d', 'e', 'f'], 2)).toHaveLength(4)
+    expect(mergeCandidates(['a', 'b', 'c'], ['d', 'e', 'f'], 2)).toHaveLength(4)
   })
 })
 

@@ -28,13 +28,14 @@ export function confidentSfx(paths: string[], probabilities: number[], threshold
 }
 
 /**
- * The candidates the model chooses between: what the index found nearest the
- * words first, then the keyword shortlist, with no effect listed twice.
+ * Two shortlists into one, nearest first, with no track listed twice. Both
+ * shelves use it: the SFX column to hand the model more than keywords alone can
+ * offer, and the music list when no decision model is installed.
  *
  * Neither list is enough alone. Keywords know "sword" and "battle"; the index
- * knows "air" means wind and rain. The model is the judge, so it gets both.
+ * knows "air" means wind and rain.
  */
-export function mergeSfxCandidates(nearest: string[], heuristic: string[], count: number): string[] {
+export function mergeCandidates(nearest: string[], heuristic: string[], count: number): string[] {
   const out: string[] = []
   for (const id of [...nearest, ...heuristic]) {
     if (out.length >= count * 2) break

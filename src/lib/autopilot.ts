@@ -16,6 +16,13 @@ export interface AutopilotConfig {
   /** Whether SFX auto-triggers are enabled (default: true) */
   sfxEnabled: boolean
   /**
+   * Whether suggestions are ranked by the decision model when it is installed.
+   * Off, the retrieval index orders the list instead — the same index that backs
+   * the search box — and autopilot holds, because an index rank is not a
+   * calibrated probability. The DM's switch, not a guess at intent.
+   */
+  useDecisionModel: boolean
+  /**
    * How sure the model must be before cutting the current track short. There is no
    * equivalent bar at a boundary: there, silence is the worse outcome, so the next
    * track is always chosen before the current one ends.
@@ -41,6 +48,7 @@ export const DEFAULT_AUTOPILOT_CONFIG: AutopilotConfig = {
   enabled: false,
   musicEnabled: true,
   sfxEnabled: true,
+  useDecisionModel: true,
   confidenceThreshold: 0.9,
   crossfadeDuration: 3,
   musicCooldownSeconds: 60,

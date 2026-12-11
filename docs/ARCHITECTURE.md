@@ -200,6 +200,12 @@ screen 10 times in 26 instead of 7. Nothing about autopilot changes: the policy
 still reads the first entry and the model's probability. See
 `docs/specs/embedding-suggestions.md`.
 
+With the decision model **off** — the DM's switch, or the model never installed
+— the index order *is* the shelf, keywords fill the rest, and the ranker reads
+`embeddings`. Its confidence is zero, so autopilot holds rather than acting on
+an order that is not a probability: a DM who wants no model gets the index's
+findability without unasked changes.
+
 ## Library, index and search
 
 The library is one module. Before it, five call sites each rebuilt “files, then

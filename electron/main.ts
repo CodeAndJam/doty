@@ -801,8 +801,9 @@ app.whenReady().then(async () => {
 
   // One background download, once per machine. No prompt: the app is useless
   // without it, and 1.5 GB of silence during a session would be worse. E2E keeps
-  // the machine quiet: the tests assert behaviour, not the network.
-  if (!isRankerInstalled() && process.env.DOTY_E2E_NO_MODEL_DOWNLOAD !== '1') {
+  // the machine quiet: the tests assert behaviour, not the network. A DM who
+  // turned the model off gets no surprise transfer.
+  if (!isRankerInstalled() && process.env.DOTY_E2E_NO_MODEL_DOWNLOAD !== '1' && store.get('useDecisionModel', true)) {
     downloadRanker().catch((e) => console.error('[ranker] background download failed:', e))
   }
 
@@ -1882,6 +1883,7 @@ handle(INVOKE.getAutopilotConfig, () => ({
   enabled: store.get('autopilotEnabled', false),
   musicEnabled: store.get('autopilotMusicEnabled', true),
   sfxEnabled: store.get('autopilotSfxEnabled', true),
+  useDecisionModel: store.get('useDecisionModel', true),
   confidenceThreshold: store.get('autopilotConfidenceThreshold', 0.9),
   crossfadeDuration: store.get('autopilotCrossfadeDuration', 3),
   musicCooldownSeconds: store.get('autopilotMusicCooldown', 60),
@@ -1896,6 +1898,7 @@ handle(INVOKE.setAutopilotConfig, (_e, config: Record<string, unknown>) => {
   if (typeof config.enabled === 'boolean') store.set('autopilotEnabled', config.enabled)
   if (typeof config.musicEnabled === 'boolean') store.set('autopilotMusicEnabled', config.musicEnabled)
   if (typeof config.sfxEnabled === 'boolean') store.set('autopilotSfxEnabled', config.sfxEnabled)
+  if (typeof config.useDecisionModel === 'boolean') store.set('useDecisionModel', config.useDecisionModel)
   if (typeof config.confidenceThreshold === 'number')
     store.set('autopilotConfidenceThreshold', config.confidenceThreshold)
   if (typeof config.crossfadeDuration === 'number') store.set('autopilotCrossfadeDuration', config.crossfadeDuration)
