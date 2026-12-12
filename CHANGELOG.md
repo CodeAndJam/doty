@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.11.0](https://github.com/CodeAndJam/doty/compare/v5.10.1...v5.11.0) (2026-12-12)
+
+
+### Features
+
+* **ranker:** interleave the index order into the suggestion list ([#168](https://github.com/CodeAndJam/doty/issues/168)) ([4faad88](https://github.com/CodeAndJam/doty/commit/4faad88c28dcfaae8b2489e6e7b184c1d471a2ce))
+* **sessions:** adopt Hex patterns for sessions, search, and models ([#170](https://github.com/CodeAndJam/doty/issues/170)) ([1e7a3a2](https://github.com/CodeAndJam/doty/commit/1e7a3a28d284a5bf21cde67efbead67913f58290))
+
 ## [5.10.1](https://github.com/CodeAndJam/doty/compare/v5.10.0...v5.10.1) (2026-12-10)
 
 
