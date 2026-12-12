@@ -77,8 +77,15 @@ function sessionDir(h: Harness): string {
 function sessionFiles(h: Harness): Record<string, string> {
   const dir = sessionDir(h)
   if (!fs.existsSync(dir)) return {}
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.vtt'))
-  return Object.fromEntries(files.map((f) => [join(dir, f), fs.readFileSync(join(dir, f), 'utf-8')]))
+  const files: string[] = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.vtt')) files.push(join(dir, entry.name))
+    else if (entry.isDirectory()) {
+      const candidate = join(dir, entry.name, 'transcript.vtt')
+      if (fs.existsSync(candidate)) files.push(candidate)
+    }
+  }
+  return Object.fromEntries(files.map((f) => [f, fs.readFileSync(f, 'utf-8')]))
 }
 
 /** The name in a session's NOTE block, exactly as the app would read it back. */

@@ -430,7 +430,7 @@ export interface DotyAPI {
 
   // Sessions
   sessionCreate: (name?: string) => Promise<{ file: string; name: string; created: string }>
-  sessionList: () => Promise<Array<{ file: string; name: string; created: string }>>
+  sessionList: () => Promise<Array<{ file: string; id: string; name: string; created: string }>>
   sessionLoad: (file: string) => Promise<Array<{ start: string; end: string; text: string; speaker?: string }>>
   sessionRename: (file: string, newName: string) => Promise<void>
   sessionDelete: (file: string) => Promise<{ ok: boolean }>

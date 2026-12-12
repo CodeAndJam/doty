@@ -489,8 +489,20 @@ async function batchTranscribe(id: number, buffer: ArrayBuffer) {
     return
   }
   const samples = new Float32Array(buffer)
-  const result = await session.run(samples, language ? { language } : undefined)
-  sendMsg({ type: 'result', id, text: result.text })
+  // A batch runs on its own session, never the live stream's: one model is
+  // loaded once and shared, but a one-shot decode must not disturb the
+  // streaming session the mic lane is feeding.
+  const batchSession = model.createSession()
+  try {
+    const result = await batchSession.run(samples, language ? { language } : undefined)
+    sendMsg({ type: 'result', id, text: result.text })
+  } finally {
+    try {
+      batchSession.dispose()
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 parentPort!.on('message', (msg: any) => {

@@ -340,6 +340,12 @@ export default function Settings({
       languages: string[]
       default?: boolean
       ready: boolean
+      architecture?: string
+      realtime?: number | null
+      supportsLanguageDetection?: boolean | null
+      acceptsLanguageHint?: boolean | null
+      verification?: 'verified' | 'unverified' | 'mismatch' | 'missing'
+      source?: 'downloaded' | 'cache' | 'missing'
     }>
   >([])
   const [whisperDownloading, setWhisperDownloading] = useState<string | null>(null)
@@ -1205,12 +1211,46 @@ export default function Settings({
                                 recommended
                               </span>
                             )}
+                            {isDownloaded && m.source === 'cache' && (
+                              <span
+                                className="ml-1.5 px-1 rounded text-[10px]"
+                                style={{ background: 'rgba(140,170,220,0.12)', color: '#9db8dd' }}
+                              >
+                                HF cache
+                              </span>
+                            )}
+                            {isDownloaded && m.verification === 'unverified' && (
+                              <span
+                                className="ml-1.5 px-1 rounded text-[10px]"
+                                style={{ background: 'rgba(217,164,65,0.12)', color: '#d9a441' }}
+                              >
+                                unverified
+                              </span>
+                            )}
                             <br />
                             <span
                               style={{ fontSize: '11px', color: '#9d8b66', fontFamily: "'IBM Plex Mono', monospace" }}
                             >
                               {m.description}
                             </span>
+                            {(m.architecture || m.realtime || m.acceptsLanguageHint === false) && (
+                              <span
+                                style={{
+                                  display: 'block',
+                                  fontSize: '10px',
+                                  color: '#77694a',
+                                  fontFamily: "'IBM Plex Mono', monospace",
+                                }}
+                              >
+                                {[
+                                  m.architecture,
+                                  m.realtime ? `~${m.realtime}× realtime` : null,
+                                  m.acceptsLanguageHint === false ? 'ignores the language setting' : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            )}
                           </div>
 
                           {/* Status / Download button */}

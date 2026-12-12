@@ -105,10 +105,14 @@ import {
   DEFAULT_STT_MODEL,
   isAnySttModelReady,
   MODELS_DIR,
+  modelSource,
+  modelVerification,
+  removeModelArtifacts,
   STT_MODELS,
   STT_SIDE_MODELS,
   type SttModelInfo,
   type SttModelType,
+  writeModelReceipt,
 } from './model-paths'
 import { getMusicFiles, invalidateMusicLibrary } from './music-library'
 import { handleMusicRequest } from './music-protocol'
@@ -1602,6 +1606,8 @@ handle(INVOKE.downloadModel, async (_e, modelId?: string) => {
         fs.rmSync(path, { force: true })
         throw new Error('download failed its checksum')
       }
+      // Verified at download: record the receipt so readiness is more than size.
+      if (modelInfo.sha256) writeModelReceipt(modelInfo.ggufFile, modelInfo.sha256)
     },
   )
   if (!result.ok) return result
@@ -1682,6 +1688,12 @@ handle(INVOKE.getSttModelList, () => {
     languages: m.languages,
     default: !!m.default,
     ready: m.isReady(),
+    architecture: m.architecture,
+    realtime: m.realtime,
+    supportsLanguageDetection: m.supportsLanguageDetection,
+    acceptsLanguageHint: m.acceptsLanguageHint,
+    verification: modelVerification(m.id),
+    source: modelSource(m.id),
   }))
 })
 
@@ -1960,7 +1972,7 @@ handle(INVOKE.deleteModel, async (_e, kind: 'stt' | 'ranker' | 'embedder', id?: 
   if (kind === 'stt') {
     const model = STT_MODELS.find((m) => m.id === id)
     if (!model) return { ok: false, reason: 'unknown model' }
-    fs.rmSync(join(MODELS_DIR, model.ggufFile), { force: true })
+    removeModelArtifacts(model.id)
     if (store.get('sttModel', '') === model.id) {
       store.set('sttModel', '')
       freeRecognizer()

@@ -4,7 +4,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { downloadFile } from './download-file'
+import { downloadFile, resolveProxy } from './download-file'
 
 const servers: http.Server[] = []
 const dirs: string[] = []
@@ -39,7 +39,62 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
+describe('resolveProxy', () => {
+  it('picks the proxy for the target scheme, lowercase first', () => {
+    const env = { https_proxy: 'http://low:1', HTTPS_PROXY: 'http://up:2', http_proxy: 'http://plain:3' }
+    expect(resolveProxy('https://huggingface.co/m/gguf', env)).toBe('http://low:1')
+    expect(resolveProxy('http://127.0.0.1:9/m', env)).toBe('http://plain:3')
+    expect(resolveProxy('https://huggingface.co/m', { all_proxy: 'http://any:4' })).toBe('http://any:4')
+    expect(resolveProxy('https://huggingface.co/m', {})).toBeNull()
+  })
+
+  it('honours NO_PROXY hosts, suffixes, ports and star', () => {
+    const env = { https_proxy: 'http://proxy:1', NO_PROXY: 'example.com, internal.lan:8443' }
+    expect(resolveProxy('https://example.com/m', env)).toBeNull()
+    expect(resolveProxy('https://cdn.example.com/m', env)).toBeNull()
+    expect(resolveProxy('https://internal.lan:8443/m', env)).toBeNull()
+    expect(resolveProxy('https://internal.lan:443/m', env)).toBe('http://proxy:1')
+    expect(resolveProxy('https://huggingface.co/m', env)).toBe('http://proxy:1')
+    expect(resolveProxy('https://huggingface.co/m', { https_proxy: 'http://p:1', no_proxy: '*' })).toBeNull()
+  })
+
+  it('ignores unusable proxy values instead of failing the download', () => {
+    expect(resolveProxy('https://huggingface.co/m', { https_proxy: 'socks5://p:1' })).toBeNull()
+    expect(resolveProxy('https://huggingface.co/m', { https_proxy: 'not a url' })).toBeNull()
+    expect(resolveProxy('relative/path', { https_proxy: 'http://p:1' })).toBeNull()
+  })
+})
+
 describe('downloadFile', () => {
+  it('downloads plain http through the proxy in absolute-URI form', async () => {
+    const body = Buffer.from('model-bytes')
+    const target = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Length': String(body.length) })
+      res.end(body)
+    })
+    let seenPath = ''
+    let seenAuth = ''
+    // A proxy that just forwards the absolute URI it was handed.
+    const proxy = await startServer((req, res) => {
+      seenPath = req.url ?? ''
+      seenAuth = String(req.headers['proxy-authorization'] ?? '')
+      const upstream = http.get(seenPath, (up) => {
+        res.writeHead(up.statusCode ?? 200, { 'Content-Length': String(body.length) })
+        up.pipe(res)
+      })
+      upstream.on('error', () => res.destroy())
+    })
+    const dir = tempDir()
+    const dest = join(dir, 'model.gguf')
+
+    await downloadFile(`${target}/model.gguf`, dest, undefined, {
+      env: { http_proxy: proxy.replace('http://', 'http://user:pw@') },
+    })
+
+    expect(seenPath).toBe(`${target}/model.gguf`)
+    expect(seenAuth).toBe(`Basic ${Buffer.from('user:pw').toString('base64')}`)
+    expect(fs.readFileSync(dest)).toEqual(body)
+  })
   it('refuses a plain-http model outside localhost', async () => {
     await expect(downloadFile('http://example.com/model.gguf', join(tempDir(), 'm.gguf'))).rejects.toThrow(/https/)
   })

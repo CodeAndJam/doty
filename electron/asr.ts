@@ -98,6 +98,30 @@ function beginWorkerStream(): void {
   for (const samples of pending.drain()) postChunk(samples)
 }
 
+/**
+ * One-shot batch transcription (Discord utterances) on this same worker: the
+ * speech model is loaded once and owned here, never per lane. Bounded like
+ * Hex's stream backlog — at most four decodes in flight, the rest are
+ * dropped loudly (null, which the caller reports) instead of queueing
+ * unboundedly behind the live feed.
+ */
+const BATCH_TIMEOUT_MS = 20_000
+const BATCH_MAX_IN_FLIGHT = 4
+const batchWaiters = new Map<number, { resolve: (text: string | null) => void; timer: ReturnType<typeof setTimeout> }>()
+let nextBatchId = 1
+
+function settleBatch(id: number, text: string | null): void {
+  const waiter = batchWaiters.get(id)
+  if (!waiter) return
+  batchWaiters.delete(id)
+  clearTimeout(waiter.timer)
+  waiter.resolve(text)
+}
+
+function settleAllBatch(): void {
+  for (const id of [...batchWaiters.keys()]) settleBatch(id, null)
+}
+
 let onFlushText: ((text: string, elapsedMs: number) => void) | null = null
 let onInterimText: ((text: string) => void) | null = null
 let onAsrStatus: ((status: string) => void) | null = null
@@ -149,6 +173,9 @@ function ensureWorker(): Worker {
         // Finalized segment text (delta since previous flush) — append to session
         if (msg.text && onFlushText) onFlushText(msg.text, msg.elapsedMs ?? 0)
         break
+      case 'result':
+        settleBatch(msg.id, msg.text ?? '')
+        break
       case 'paragraph-break':
         if (onParagraphBreak) onParagraphBreak()
         break
@@ -158,6 +185,7 @@ function ensureWorker(): Worker {
       case 'error':
         console.error('[asr] worker error:', msg.error)
         restarting = false
+        settleAllBatch()
         settleReadiness(false)
         if (streaming && !streamStarted) {
           // The load failed before the stream began: do not leave the UI recording
@@ -177,6 +205,7 @@ function ensureWorker(): Worker {
       worker = null
       workerReady = false
       restarting = false
+      settleAllBatch()
       settleReadiness(false)
     }
     if (onAsrStatus) onAsrStatus('crashed')
@@ -187,6 +216,7 @@ function ensureWorker(): Worker {
     worker = null
     workerReady = false
     restarting = false
+    settleAllBatch()
     settleReadiness(false)
   })
 
@@ -215,6 +245,42 @@ export function initRecognizer(): boolean {
     vadPath: getSttSideModelPath('vad'),
   })
   return true
+}
+
+/**
+ * Start loading the model without starting a session, unless it is already
+ * loading or loaded. `initRecognizer` posts a fresh load every call, which
+ * is right after a dispose and wrong as a doorbell.
+ */
+export function primeRecognizer(): boolean {
+  if (worker) return true
+  return initRecognizer()
+}
+
+/**
+ * Transcribe one whole utterance on the shared worker, loading the model if
+ * needed. Resolves the text (possibly empty), or null when the utterance was
+ * dropped — no model, a stalled or replaced worker, or a full backlog — so
+ * the caller can say a line may be missing instead of losing it silently.
+ */
+export async function transcribeBatch(samples: Float32Array): Promise<string | null> {
+  if (!worker && !primeRecognizer()) return null
+  if (!workerReady) {
+    const ready = await armReadiness()
+    if (!ready || !worker) return null
+  }
+  if (batchWaiters.size >= BATCH_MAX_IN_FLIGHT) {
+    console.error('[asr] batch transcription backlog full; dropping utterance')
+    return null
+  }
+  if (!worker) return null
+  const id = nextBatchId++
+  return new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => settleBatch(id, null), BATCH_TIMEOUT_MS)
+    batchWaiters.set(id, { resolve, timer })
+    const buf = samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength) as ArrayBuffer
+    worker!.postMessage({ type: 'transcribe', id, buffer: buf }, [buf])
+  })
 }
 
 /** Start a streaming session. Ensures worker is initialized and model is loaded. */
@@ -305,6 +371,9 @@ export function restartRecognizer(): void {
   }
   restarting = true
 
+  // A batch decode against the old model would answer in its language and
+  // register: settle its callers now, they re-ask against the new model.
+  settleAllBatch()
   if (streaming) {
     // Flush the old model, but keep `streaming` true so audio arriving during the
     // switch is queued (and `streamStarted` false makes feedChunk queue it).
@@ -334,6 +403,7 @@ export function restartRecognizer(): void {
 /** Free the worker */
 export function freeRecognizer(): void {
   if (worker) {
+    settleAllBatch()
     worker.postMessage({ type: 'dispose' })
     settleReadiness(false)
     // Don't call terminate immediately — let Metal clean up
