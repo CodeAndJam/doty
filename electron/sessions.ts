@@ -1,13 +1,30 @@
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { DOTY_HOME } from './profile'
 import { store } from './store'
 
 export interface SessionMeta {
   file: string
+  /** Directory name for a directory session, transcript basename for a legacy flat file. */
+  id: string
   name: string
   created: string
+}
+
+/**
+ * A session's record, beside its transcript: what an outside reader (the
+ * transcript CLI/MCP) needs without parsing the VTT header. Legacy flat
+ * sessions have no manifest and synthesise one from the NOTE block instead.
+ */
+export interface SessionManifest {
+  version: 1
+  id: string
+  name: string
+  created: string
+  transcript: string
+  /** Set when a rewrite or restore changed the cues after recording. */
+  editedAt?: string
 }
 
 export interface VttCue {
@@ -19,6 +36,34 @@ export interface VttCue {
 }
 
 const DEFAULT_SESSIONS_DIR = join(DOTY_HOME, 'sessions')
+
+/** The stable handle for a session, in either on-disk form. */
+export function sessionIdFor(file: string): string {
+  return basename(file) === 'transcript.vtt' ? basename(dirname(file)) : basename(file, '.vtt')
+}
+
+export function readSessionManifest(file: string): SessionManifest | null {
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(join(dirname(file), 'manifest.json'), 'utf-8'),
+    ) as Partial<SessionManifest>
+    if (parsed.version !== 1 || typeof parsed.id !== 'string' || typeof parsed.name !== 'string') return null
+    return parsed as SessionManifest
+  } catch {
+    return null
+  }
+}
+
+function writeManifest(file: string, manifest: SessionManifest): void {
+  const dest = join(dirname(file), 'manifest.json')
+  fs.writeFileSync(`${dest}.tmp`, JSON.stringify(manifest, null, 2))
+  fs.renameSync(`${dest}.tmp`, dest)
+}
+
+function updateManifest(file: string, patch: Partial<SessionManifest>): void {
+  const existing = readSessionManifest(file)
+  if (existing) writeManifest(file, { ...existing, ...patch })
+}
 
 export function getSessionsDir(): string {
   const custom = store.get('transcriptFolder', '') as string
@@ -35,33 +80,47 @@ function formatTimestamp(ms: number): string {
 }
 
 export function createSession(name?: string): SessionMeta {
-  const dir = getSessionsDir()
-  fs.mkdirSync(dir, { recursive: true })
   const ts = new Date().toISOString().replace(/[:.]/g, '-')
-  const file = join(dir, `session-${ts}.vtt`)
+  const id = `session-${ts}`
+  // A session is a directory: transcript, manifest and takes have one home.
+  // Legacy flat `session-*.vtt` files keep working and are never migrated.
+  const dir = join(getSessionsDir(), id)
+  fs.mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'transcript.vtt')
   const created = new Date().toISOString()
   const displayName = name || new Date().toLocaleString()
 
   const header = `WEBVTT\nNOTE\nName: ${displayName}\nCreated: ${created}\n\n`
   fs.writeFileSync(file, header, 'utf-8')
+  writeManifest(file, { version: 1, id, name: displayName, created, transcript: 'transcript.vtt' })
 
   store.set('lastSession', file)
   activeSession = file
-  return { file, name: displayName, created }
+  return { file, id, name: displayName, created }
 }
 
 export function listSessions(): SessionMeta[] {
   const dir = getSessionsDir()
   if (!fs.existsSync(dir)) return []
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith('.vtt'))
-    .sort()
-    .reverse()
-  return files.map((f) => {
-    const filePath = join(dir, f)
-    const meta = parseNoteBlock(filePath)
-    return { file: filePath, name: meta.name, created: meta.created }
+  const files: string[] = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.vtt')) {
+      files.push(join(dir, entry.name))
+    } else if (entry.isDirectory()) {
+      const candidate = join(dir, entry.name, 'transcript.vtt')
+      if (fs.existsSync(candidate)) files.push(candidate)
+    }
+  }
+  files.sort().reverse()
+  return files.map((file) => {
+    const manifest = readSessionManifest(file)
+    const meta = parseNoteBlock(file)
+    return {
+      file,
+      id: manifest?.id ?? sessionIdFor(file),
+      name: manifest?.name ?? meta.name,
+      created: manifest?.created ?? meta.created,
+    }
   })
 }
 
@@ -176,13 +235,14 @@ export function renameSession(file: string, newName: string): void {
     .trim()
   const updated = content.replace(/^(NOTE\n)Name: .*/m, (_match, note: string) => `${note}Name: ${safe}`)
   writeAtomic(file, updated)
+  updateManifest(file, { name: safe })
 }
 
 function parseNoteBlock(file: string): { name: string; created: string } {
   const content = fs.readFileSync(file, 'utf-8').slice(0, 500)
   const nameMatch = content.match(/^Name: (.+)$/m)
   const createdMatch = content.match(/^Created: (.+)$/m)
-  const fallbackName = basename(file, '.vtt').replace('session-', '').replace(/T/, ' ').replace(/-/g, ':').slice(0, 16)
+  const fallbackName = sessionIdFor(file).replace('session-', '').replace(/T/, ' ').replace(/-/g, ':').slice(0, 16)
   return {
     name: nameMatch?.[1] || fallbackName,
     created: createdMatch?.[1] || '',
@@ -218,14 +278,60 @@ export function isSessionPath(file: string): boolean {
   return resolved.startsWith(dir + sep) && resolved.endsWith('.vtt')
 }
 
-export function rewriteSessionCues(file: string, cues: Array<{ start: string; end: string; text: string }>): void {
+export interface RewriteCue {
+  start: string
+  end: string
+  text: string
+  speaker?: string
+}
+
+function previousPathFor(file: string): string {
+  return join(dirname(file), 'previous', basename(file))
+}
+
+export function hasPreviousSession(file: string): boolean {
+  return fs.existsSync(previousPathFor(file))
+}
+
+/**
+ * Replace a session's cues. The pre-rewrite file is kept in `previous/` so
+ * the change is always undoable (`restorePreviousSession`), speaker spans
+ * survive the round trip, and the header is everything up to the first
+ * blank line — a session named with the substring `NOTE` in it cannot
+ * truncate its own header.
+ */
+export function rewriteSessionCues(file: string, cues: RewriteCue[]): void {
   if (!fs.existsSync(file)) return
   const content = fs.readFileSync(file, 'utf-8')
-  // Preserve WEBVTT header and NOTE block
-  const noteEnd = content.indexOf('\n\n', content.indexOf('NOTE'))
-  const header = noteEnd > 0 ? content.slice(0, noteEnd + 2) : 'WEBVTT\n\n'
-  const body = cues.map((c) => `${c.start} --> ${c.end}\n${c.text}\n`).join('\n')
+  const headerEnd = content.indexOf('\n\n')
+  const header = headerEnd > 0 ? content.slice(0, headerEnd + 2) : 'WEBVTT\n\n'
+  const previous = previousPathFor(file)
+  fs.mkdirSync(dirname(previous), { recursive: true })
+  writeAtomic(previous, content)
+  const body = cues
+    .map((c) => {
+      const body = c.speaker ? `<v ${safeVoiceName(c.speaker)}>${safeVoiceText(c.text)}</v>` : c.text
+      return `${c.start} --> ${c.end}\n${body}\n`
+    })
+    .join('\n')
   writeAtomic(file, header + body)
+  updateManifest(file, { editedAt: new Date().toISOString() })
+}
+
+/**
+ * Swap the current transcript with its `previous/` copy: restoring twice
+ * returns the newer text. Returns false when nothing was ever rewritten.
+ */
+export function restorePreviousSession(file: string): boolean {
+  const previous = previousPathFor(file)
+  if (!fs.existsSync(previous) || !fs.existsSync(file)) return false
+  const tmp = `${file}.restore-tmp`
+  fs.copyFileSync(file, tmp)
+  fs.copyFileSync(previous, file)
+  fs.copyFileSync(tmp, previous)
+  fs.unlinkSync(tmp)
+  updateManifest(file, { editedAt: new Date().toISOString() })
+  return true
 }
 
 export async function loadSessionAsync(file: string): Promise<VttCue[]> {
@@ -271,6 +377,18 @@ export function deleteSession(file: string): void {
     // The remote lane keeps its own take beside the mic's.
     const remoteWavPath = file.replace(/\.vtt$/, '-remote.wav')
     if (fs.existsSync(remoteWavPath)) fs.unlinkSync(remoteWavPath)
+    if (basename(file) === 'transcript.vtt') {
+      // Directory session: its manifest and previous copies go with it, and
+      // the folder itself when nothing else is left in it.
+      const dir = dirname(file)
+      fs.rmSync(join(dir, 'manifest.json'), { force: true })
+      fs.rmSync(join(dir, 'previous'), { recursive: true, force: true })
+      try {
+        fs.rmdirSync(dir)
+      } catch {
+        /* other files remain; the folder stays */
+      }
+    }
   } catch {
     /* non-fatal */
   }

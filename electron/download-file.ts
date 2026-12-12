@@ -2,7 +2,69 @@ import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import { join } from 'node:path'
+import tls from 'node:tls'
 import { withDownloadLock } from './download-lock'
+
+/**
+ * Open one download request, directly or through the proxy `resolveProxy`
+ * picks for it. Plain http goes to the proxy in absolute-URI form; https
+ * tunnels through CONNECT and the request then rides the TLS socket.
+ * `track` owns error/timeout/abort bookkeeping for real requests;
+ * `setActive` registers the CONNECT request so an abort can stop it too.
+ */
+function openRequest(
+  u: string,
+  headers: Record<string, string> | undefined,
+  env: NodeJS.ProcessEnv,
+  onResponse: (res: http.IncomingMessage) => void,
+  track: (req: http.ClientRequest) => void,
+  fail: (err: Error) => void,
+  setActive: (req: http.ClientRequest) => void,
+): void {
+  const proxy = resolveProxy(u, env)
+  if (!proxy) {
+    track(u.startsWith('https') ? https.get(u, { headers }, onResponse) : http.get(u, { headers }, onResponse))
+    return
+  }
+  const target = new URL(u)
+  const via = new URL(proxy)
+  const auth = via.username
+    ? {
+        'Proxy-Authorization': `Basic ${Buffer.from(
+          `${decodeURIComponent(via.username)}:${decodeURIComponent(via.password)}`,
+        ).toString('base64')}`,
+      }
+    : {}
+  if (target.protocol === 'http:') {
+    track(
+      http.get(
+        { hostname: via.hostname, port: via.port || 80, path: u, headers: { ...headers, host: target.host, ...auth } },
+        onResponse,
+      ),
+    )
+    return
+  }
+  const authority = `${target.hostname}:${target.port || 443}`
+  const prone = http.request({
+    hostname: via.hostname,
+    port: via.port || 80,
+    method: 'CONNECT',
+    path: authority,
+    headers: { host: authority, ...auth },
+  })
+  setActive(prone)
+  prone.on('error', fail)
+  prone.on('response', (res) => fail(new Error(`Proxy ${via.host} refused CONNECT (${res.statusCode})`)))
+  prone.on('connect', (_req, socket, head) => {
+    if (head?.length) socket.unshift(head)
+    const tlsSocket = tls.connect({ socket, servername: target.hostname })
+    tlsSocket.once('error', fail)
+    tlsSocket.once('secureConnect', () => {
+      track(https.get(u, { headers, createConnection: () => tlsSocket }, onResponse))
+    })
+  })
+  prone.end()
+}
 
 /** Plain http is only for a local test server; a model must not travel cleartext. */
 function allowedUrl(raw: string): boolean {
@@ -18,6 +80,52 @@ function allowedUrl(raw: string): boolean {
 export interface DownloadOptions {
   /** Abort the transfer. The `.part` file is kept so the next attempt can resume. */
   signal?: AbortSignal
+  /** Environment the proxy variables are read from. Defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv
+}
+
+/**
+ * The proxy a download should use, or null for a direct connection. Reads
+ * `https_proxy`/`HTTPS_PROXY` (by target scheme), then `all_proxy`/`ALL_PROXY`,
+ * honouring `NO_PROXY` (exact host, `.suffix`, `host:port`, or `*`). Only
+ * http(s) proxy URLs are usable — there is no SOCKS driver in the stdlib, and
+ * an unusable value means direct, never a failed download.
+ */
+/** Whether `NO_PROXY` exempts this target: `*`, exact host, `.suffix`, or `host:port`. */
+function isNoProxied(url: URL, env: NodeJS.ProcessEnv): boolean {
+  const host = url.hostname.toLowerCase()
+  for (const rawEntry of (env.NO_PROXY ?? env.no_proxy ?? '').split(',')) {
+    const entry = rawEntry.trim().toLowerCase()
+    if (!entry) continue
+    if (entry === '*') return true
+    const portAt = entry.lastIndexOf(':')
+    const entryPort = portAt > 0 && /^\d+$/.test(entry.slice(portAt + 1)) ? entry.slice(portAt + 1) : null
+    const entryHost = (entryPort ? entry.slice(0, portAt) : entry).replace(/^\./, '')
+    if (entryPort && url.port !== entryPort) continue
+    if (host === entryHost || host.endsWith(`.${entryHost}`)) return true
+  }
+  return false
+}
+
+export function resolveProxy(target: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  let url: URL
+  try {
+    url = new URL(target)
+  } catch {
+    return null
+  }
+  if (isNoProxied(url, env)) return null
+  const raw =
+    (url.protocol === 'https:' ? (env.https_proxy ?? env.HTTPS_PROXY) : (env.http_proxy ?? env.HTTP_PROXY)) ??
+    env.all_proxy ??
+    env.ALL_PROXY
+  if (!raw) return null
+  try {
+    const proxy = new URL(raw)
+    return proxy.protocol === 'http:' || proxy.protocol === 'https:' ? raw : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -115,55 +223,68 @@ function transfer(
       if (settled) return
       if (!allowedUrl(u)) return fail(new Error(`Refusing ${u}: downloads must be https`), false)
       if (redirectCount++ > 10) return fail(new Error('Too many redirects'), false)
-      const mod = u.startsWith('https') ? https : http
       const headers = existingBytes > 0 ? { Range: `bytes=${existingBytes}-` } : undefined
-      const req = mod
-        .get(u, { headers }, (res) => {
-          if (res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 303 || res.statusCode === 307) {
+      const onResponse = (res: http.IncomingMessage) => {
+        if (res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 303 || res.statusCode === 307) {
+          res.resume()
+          return get(res.headers.location!)
+        }
+        if (res.statusCode === 416 && existingBytes > 0 && !restarted) {
+          // The partial file is at least as large as the remote object — start clean.
+          restarted = true
+          res.resume()
+          fs.rmSync(tmpPath, { force: true })
+          existingBytes = 0
+          return get(u)
+        }
+        if (res.statusCode !== 200 && res.statusCode !== 206) {
+          res.resume()
+          return fail(new Error(`HTTP ${res.statusCode} for ${u}`), false)
+        }
+
+        const resuming = res.statusCode === 206 && existingBytes > 0
+        if (resuming) {
+          const start = /bytes (\d+)-/.exec(String(res.headers['content-range'] ?? ''))
+          const startByte = start ? parseInt(start[1], 10) : existingBytes
+          if (startByte !== existingBytes) {
+            // A server that honours Range from the wrong offset would corrupt
+            // the file; restart from zero instead.
             res.resume()
-            return get(res.headers.location!)
-          }
-          if (res.statusCode === 416 && existingBytes > 0 && !restarted) {
-            // The partial file is at least as large as the remote object — start clean.
+            if (restarted) return fail(new Error('Server returned an unexpected range'), false)
             restarted = true
-            res.resume()
             fs.rmSync(tmpPath, { force: true })
             existingBytes = 0
             return get(u)
           }
-          if (res.statusCode !== 200 && res.statusCode !== 206) {
-            res.resume()
-            return fail(new Error(`HTTP ${res.statusCode} for ${u}`), false)
-          }
+        }
+        file = fs.createWriteStream(tmpPath, { flags: resuming ? 'a' : 'w' })
+        file.on('error', (e) => fail(e, true))
 
-          const resuming = res.statusCode === 206 && existingBytes > 0
-          if (resuming) {
-            const start = /bytes (\d+)-/.exec(String(res.headers['content-range'] ?? ''))
-            const startByte = start ? parseInt(start[1], 10) : existingBytes
-            if (startByte !== existingBytes) {
-              // A server that honours Range from the wrong offset would corrupt
-              // the file; restart from zero instead.
-              res.resume()
-              if (restarted) return fail(new Error('Server returned an unexpected range'), false)
-              restarted = true
-              fs.rmSync(tmpPath, { force: true })
-              existingBytes = 0
-              return get(u)
-            }
-          }
-          file = fs.createWriteStream(tmpPath, { flags: resuming ? 'a' : 'w' })
-          file.on('error', (e) => fail(e, true))
+        let downloaded = resuming ? existingBytes : 0
+        let total = 0
+        if (resuming) {
+          const range = /bytes (\d+)-\d+\/(\d+)/.exec(String(res.headers['content-range'] ?? ''))
+          const remaining = parseInt(String(res.headers['content-length'] ?? '0'), 10)
+          total = range ? parseInt(range[2], 10) : downloaded + remaining
+        } else {
+          total = parseInt(String(res.headers['content-length'] ?? '0'), 10)
+        }
 
-          let downloaded = resuming ? existingBytes : 0
-          let total = 0
-          if (resuming) {
-            const range = /bytes (\d+)-\d+\/(\d+)/.exec(String(res.headers['content-range'] ?? ''))
-            const remaining = parseInt(String(res.headers['content-length'] ?? '0'), 10)
-            total = range ? parseInt(range[2], 10) : downloaded + remaining
-          } else {
-            total = parseInt(String(res.headers['content-length'] ?? '0'), 10)
-          }
+        if (total > 0 && onProgress) {
+          onProgress(
+            Math.round((downloaded / total) * 100),
+            Math.round(downloaded / 1024 / 1024),
+            Math.round(total / 1024 / 1024),
+          )
+        }
 
+        res.on('data', (chunk: Buffer) => {
+          downloaded += chunk.length
+          // A slow disk must slow the socket, not grow an unbounded buffer.
+          if (file && !file.write(chunk)) {
+            res.pause()
+            file.once('drain', () => res.resume())
+          }
           if (total > 0 && onProgress) {
             onProgress(
               Math.round((downloaded / total) * 100),
@@ -171,44 +292,43 @@ function transfer(
               Math.round(total / 1024 / 1024),
             )
           }
-
-          res.on('data', (chunk: Buffer) => {
-            downloaded += chunk.length
-            // A slow disk must slow the socket, not grow an unbounded buffer.
-            if (file && !file.write(chunk)) {
-              res.pause()
-              file.once('drain', () => res.resume())
-            }
-            if (total > 0 && onProgress) {
-              onProgress(
-                Math.round((downloaded / total) * 100),
-                Math.round(downloaded / 1024 / 1024),
-                Math.round(total / 1024 / 1024),
-              )
-            }
-          })
-
-          res.on('end', () => {
-            // A clean FIN with a short body still yields 'end'. Never promote an
-            // incomplete file to a "ready" model.
-            if (!res.complete || (total > 0 && downloaded < total)) {
-              return fail(new Error(`Incomplete download (${downloaded}/${total || '?'} bytes)`), true)
-            }
-            file?.close(() => {
-              try {
-                fs.renameSync(tmpPath, destPath)
-                succeed()
-              } catch (e) {
-                fail(e as Error, true)
-              }
-            })
-          })
-          res.on('error', (e: Error) => fail(e, true))
         })
-        .on('error', (e: Error) => fail(e, true))
+
+        res.on('end', () => {
+          // A clean FIN with a short body still yields 'end'. Never promote an
+          // incomplete file to a "ready" model.
+          if (!res.complete || (total > 0 && downloaded < total)) {
+            return fail(new Error(`Incomplete download (${downloaded}/${total || '?'} bytes)`), true)
+          }
+          file?.close(() => {
+            try {
+              fs.renameSync(tmpPath, destPath)
+              succeed()
+            } catch (e) {
+              fail(e as Error, true)
+            }
+          })
+        })
+        res.on('error', (e: Error) => fail(e, true))
+      }
+
       // Fail stalled sockets so a dead transfer cannot block every retry for the session.
-      req.setTimeout(30_000, () => req.destroy(new Error('Download stalled')))
-      activeReq = req
+      const track = (req: http.ClientRequest) => {
+        req.on('error', (e: Error) => fail(e, true))
+        req.setTimeout(30_000, () => req.destroy(new Error('Download stalled')))
+        activeReq = req
+      }
+      openRequest(
+        u,
+        headers,
+        options.env ?? process.env,
+        onResponse,
+        track,
+        (e) => fail(e, true),
+        (req) => {
+          activeReq = req
+        },
+      )
     }
     get(url)
   })

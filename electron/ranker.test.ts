@@ -215,6 +215,37 @@ describe('ranker supervisor', () => {
     await ranker.disposeRanker()
   })
 
+  it('keeps at most one queued job per question under rapid churn', async () => {
+    const ranker = await load()
+
+    const first = ranker.decide('first', ['x'])
+    await waitFor(() => decidePosts().length === 1)
+    // Twenty newer states while the pass runs: every one but the last is
+    // superseded, never queued behind — the queue cannot grow with speech.
+    const queued = Array.from({ length: 20 }, (_, i) => ranker.decide(`q${i}`, [`c${i}`]))
+    const settled = Promise.allSettled(queued)
+    await settle()
+
+    const worker = fake.FakeWorker.latest!
+    worker.hold = false
+    worker.answer(worker.posted[0])
+    await expect(first).resolves.toEqual([0.5])
+
+    await waitFor(() => decidePosts().length === 2)
+    expect((worker.posted[1] as { prompt?: string }).prompt).toBe('q19')
+    worker.answer(worker.posted[1])
+
+    const results = await settled
+    for (const result of results.slice(0, 19)) {
+      expect(result.status).toBe('rejected')
+      expect((result as PromiseRejectedResult).reason.message).toContain('superseded')
+    }
+    expect(results[19]).toMatchObject({ status: 'fulfilled', value: [0.5] })
+    expect(decidePosts()).toHaveLength(2)
+
+    await ranker.disposeRanker()
+  })
+
   it('waits for the teardown it joined, and refuses work meanwhile', async () => {
     const ranker = await load()
     const first = ranker.decide('first', ['x'])

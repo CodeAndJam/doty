@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDebugLogger } from './logger'
+import { createDebugLogger, scrubForLog } from './logger'
 
 // logger.ts pulls its default path through profile.ts, which asks Electron for
 // userData. A temp dir keeps the DM's real profile untouched.
@@ -75,9 +75,44 @@ describe('debug logger', () => {
     expect(fs.statSync(file()).size).toBeLessThan(4096)
   })
 
+  it('scrubs the written file but leaves the console message intact', () => {
+    const logger = createDebugLogger(file())
+    logger.setEnabled(true)
+    logger.write('log', ['fetch https://huggingface.co/api/models/x?token=abc123 done'])
+
+    const text = fs.readFileSync(file(), 'utf8')
+    expect(text).toContain('https://huggingface.co/…')
+    expect(text).not.toContain('token=abc123')
+    expect(text).not.toContain('/api/models')
+  })
+
   it('ensure creates the file so the viewer can open it', () => {
     const logger = createDebugLogger(file())
     logger.ensure()
     expect(fs.existsSync(file())).toBe(true)
+  })
+})
+
+describe('scrubForLog', () => {
+  it('keeps only a URL origin', () => {
+    expect(scrubForLog('see https://user:pw@example.com:8443/a/b?x=1#frag end')).toBe(
+      'see https://example.com:8443/… end',
+    )
+  })
+
+  it('redacts bearer tokens and key=value secrets', () => {
+    expect(scrubForLog('Authorization: Bearer abc.def token=hunter2 password: x')).toBe(
+      'Authorization: Bearer [redacted] token=[redacted] password=[redacted]',
+    )
+  })
+
+  it('truncates an over-long line', () => {
+    const out = scrubForLog('x'.repeat(3000))
+    expect(out).toHaveLength(2000 + ' …[truncated]'.length)
+    expect(out.endsWith('…[truncated]')).toBe(true)
+  })
+
+  it('leaves ordinary messages alone', () => {
+    expect(scrubForLog('[llm] save failed: ENOENT')).toBe('[llm] save failed: ENOENT')
   })
 })

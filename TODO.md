@@ -2,10 +2,10 @@
 
 ## Pending
 
-- [ ] Sessions: a session is a directory (`transcript.vtt`, `mic.wav`, `remote.wav`)
-      for new sessions; flat `session-*.vtt` files keep working. Decided so notes,
-      per-speaker audio and a possible video file have a home; nothing is migrated
-      in bulk.
+- [x] Sessions: a session is a directory (`transcript.vtt`, `manifest.json`,
+      `mic.wav`, `remote.wav`) for new sessions; flat `session-*.vtt` files keep
+      working and are never migrated in bulk. The manifest records id/name/created
+      (and `editedAt` after a rewrite) for outside readers.
 - [ ] Sessions: DM notes as WebVTT `NOTE` blocks inside `transcript.vtt`, appended
       from the transcript header. A live note enters the model context; a note in
       a finished session is a record only.
@@ -14,9 +14,10 @@
       the file. The recording session can be edited except its last cue.
 - [ ] Sessions: markdown export through a save dialog. The builder already
       exists in `MainLayout` but writes to the clipboard.
-- [ ] Sessions: `rewriteSessionCues` is lossy (drops `<v>` spans, untested) and
-      slices the header by the substring `NOTE`, so a session whose name contains
-      it would be truncated. Fix before anything calls it.
+- [x] Sessions: `rewriteSessionCues` fixed — speaker spans survive, the header
+      is everything to the first blank line, and the pre-rewrite file is kept in
+      `previous/` with a swap-back `restorePreviousSession` (also the transcript
+      CLI's `restore`). Covered in `sessions.test.ts`.
 - [ ] Sessions: re-transcription from the session WAV (issue #52). Its own
       project: transcribe-cpp batch decode, progress, and it must not clobber
       edited cues.
@@ -153,14 +154,12 @@
       same track in the same scene demote it even when the model is confident;
       tie-breaks use the DM's choices. Previously a skip recorded a *preference*
       for the track that replaced it, teaching the opposite of the signal.
-- [ ] Ranker: coalescing merges a queued request only when the option list is
-      byte-identical, so a prefilter list that changes every tick still grows the
-      queue: a pass takes ~4.4 s against a ~2 s cadence, which is ~12 minutes of
-      lag after 10 minutes of continuous speech (`src/lib/heuristicRecommend.ts`
-      reorders on mood keywords). The bound is one queued job per question, with
-      the superseded replies failed — `rankTracks` already falls back to
-      `byHeuristic` on a ranker error, but `session:sfx-rank`'s caller does not,
-      so that decision comes first. Memory is not the limit (~4 KB per job).
+- [x] Ranker: the queue is bounded to one waiting job per question in
+      `ranker.ts`; a newer state with different options replaces the waiting job
+      and fails its callers as superseded, so a ~4.4 s pass against a ~2 s cadence
+      cannot accumulate lag. `rankTracks` falls back to heuristics on the error,
+      and the SFX path keeps its heuristic shortlist (main returns `[]`, the
+      renderer keeps what it already showed). Pinned by a rapid-churn test.
 - [ ] Ranking recall: 84.6% of the DM's picks are among the twenty offered (was
       92% before the energy fix). Candidate sets are keyword-first. Measured
       2026-12-11: merging the semantic index into the twenty *loses* recall
@@ -301,6 +300,7 @@
 
 ## Done
 
+- [x] Hex lessons (no Hex dependency — see `docs/specs/hex-lessons.md`): one STT model owner (Discord utterances decode on the mic lane's worker via a bounded `transcribeBatch`, in the worker's own batch session); session directories with manifest + `previous/` restore; tiered Portuguese transcript search with flood guards; read-only transcript CLI + MCP over the sessions folder (`pnpm transcripts`, `pnpm transcripts:mcp`); model receipts (verified ≠ activated), HF-cache reuse, and picker metadata (architecture/realtime/language-hint honesty); debug-log scrubbing and proxy-aware model downloads.
 - [x] Recommendation: the prompt was ignored once a library existed. Rows stamped with a lane but not yet analysed scored `NaN` (bpm/energy were `undefined`), and the `NaN` comparator kept the folder order: `horror` offered Campfire first. Missing numbers now score 0, and a prompt word the track's name carries is worth more than a perfect analysis fit (#141, `e2e/dm-input.spec.ts`).
 - [x] Architecture deepening on top of #111: one IPC channel registry with typed `handle`/`send`/`invoke`/`subscribe` plus a contract test, one model-download state machine for STT/LLM/embedding, `sfx-library` extracted, ranking moved into `rankTracks` with shared music/SFX scoring, orphaned `prefilter` deleted (`music://` was already deduplicated in #111)
 

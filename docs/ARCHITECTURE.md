@@ -124,10 +124,14 @@ decoded as a 15 s window is clean.
 A second capture source, off unless the DM turns it on. `selfDeaf: false` was
 already set, so `connection.receiver` delivers each participant's Opus stream;
 prism decodes it, ffmpeg resamples 48 kHz stereo to 16 kHz mono, and the whole
-speech burst (Discord's 1.2 s silence boundary) is decoded at once by a worker of
-its own. Batch-per-utterance is deliberate: one compute in flight per model means
-per-speaker streaming needs a model per head, and an utterance decoded whole is
-both cheaper and the shape `ChunkBuffer` already proved better than short frames.
+speech burst (Discord's 1.2 s silence boundary) is decoded at once on the mic
+lane's worker — one model loaded and owned there (`transcribeBatch` in
+`asr.ts`, on a short-lived batch session so a decode never disturbs the live
+stream), with at most four decodes in flight and the excess dropped as lost
+lines the DM is told about. Batch-per-utterance is deliberate: one compute in
+flight per model means per-speaker streaming needs a model per head, and an
+utterance decoded whole is both cheaper and the shape `ChunkBuffer` already
+proved better than short frames.
 Cues are written as WebVTT voice spans (`<v Ana>…</v>`), so one session file stays
 valid for any player, and `loadSessionAsync` reads the tag back into a speaker.
 The lane's audio is written beside the mic's take as `session-…-remote.wav`,
@@ -343,6 +347,25 @@ same relative name.
 `lane_overrides.path` is that same key. `source` in `session_preferences` is
 `manual`, `auto` or `reject`; a skip is a rejection, not a preference.
 
+## Sessions & transcripts
+
+A session is a directory (`session-<ts>/transcript.vtt` + `manifest.json`,
+takes and `previous/` beside it) for new sessions; flat `session-*.vtt` files
+keep working and are never migrated. The manifest (`version`, `id`, `name`,
+`created`, `editedAt`) is the record outside readers need. Rewriting cues
+keeps the pre-rewrite file in `previous/`; restoring swaps current ↔ previous,
+so restoring twice returns the newer text.
+
+Outside the app, `tools/transcript-query.mjs` reads the sessions folder with
+no Electron and no database: `pnpm transcripts` (list/show/search/restore as
+versioned JSON 1, `--md`/`--srt`/`--vtt` exports, Hex-style `--from`/`--to`
+offsets including whole overlapping cues) and `pnpm transcripts:mcp` (stdio
+MCP: `list_sessions`, `search_transcripts`, `get_transcript`,
+`doty-session://<id>` resources). Search ranks exact stems over prefix over
+edit-distance over phonetic key with anti-flood guards, tuned for Portuguese
+(`docs/specs/hex-lessons.md`). Reads dispatch before anything else: no mic,
+no model, no files created; `restore` is the one write and is CLI-only.
+
 ## Lights
 
 Home Assistant on the LAN, and nothing else (ADR-0004). One WebSocket does the
@@ -395,6 +418,7 @@ Nothing here may stop playback or hide the suggestions.
 | Audio verdict | duration, genre and the name decide | badge falls back to that guess |
 | VAD model | RMS gate in the STT worker | none; transcript still arrives |
 | STT model | no transcript; DM can type a prompt | onboarding / model status |
+| Model file changed after its receipt | search/load by size alone would activate it; treated as not ready | Settings: delete and re-download |
 | Home Assistant | every other feature; the lights pane is absent | Settings says `needs reconnect` |
 
 ## IPC surface

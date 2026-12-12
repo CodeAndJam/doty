@@ -2,16 +2,17 @@
  * Discord participants as their own transcript speakers.
  *
  * One speech burst per speaker is buffered from speaking-start to the next
- * pause, then decoded whole by a worker of its own. Batch-per-utterance needs no
- * per-speaker model and no concurrent stream, which is the cheap side of the
- * shape `spike/DISCORD-RECEIVE.md` left open.
+ * pause, then decoded whole. Utterances decode on the mic lane's worker
+ * (`transcribeBatch` in asr.ts): the speech model is loaded once and owned
+ * there, where before this lane loaded a second copy of the same weights.
+ * Batch-per-utterance needs no per-speaker model and no concurrent stream,
+ * which is the cheap side of the shape `spike/DISCORD-RECEIVE.md` left open.
  */
 import { type ChildProcessByStdio, spawn } from 'node:child_process'
-import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import { Worker } from 'node:worker_threads'
 import { EndBehaviorType, type VoiceReceiver } from '@discordjs/voice'
 import { opus } from 'prism-media'
+import { primeRecognizer, transcribeBatch } from './asr'
 import { SpeakerLabels } from './capture/labels'
 import {
   capSamples,
@@ -22,17 +23,8 @@ import {
   toSamples,
 } from './capture/utterance'
 import { ffmpegBinary } from './ffmpeg'
-import {
-  DEFAULT_STT_LANGUAGE,
-  DEFAULT_STT_MODEL,
-  getModelPath,
-  getSttSideModelPath,
-  type SttModelType,
-} from './model-paths'
 import { store } from './store'
 
-const WORKER_PATH = join(__dirname, 'transcribe-worker.js')
-const DECODE_TIMEOUT_MS = 20_000
 const SILENCE_END_MS = 1200
 /** ffmpeg trails the opus stream; give the tail of the utterance time to land. */
 const TAIL_MS = 300
@@ -110,11 +102,6 @@ let receiver: VoiceReceiver | null = null
 let labelFor: ((userId: string) => string) | null = null
 let speakingHandler: ((userId: string) => void) | null = null
 
-let worker: Worker | null = null
-let workerReady: Promise<void> | null = null
-const waiting = new Map<number, (text: string) => void>()
-let nextId = 1
-
 /** Starts a receiver subscription for everyone already speaking, then live. */
 export function attachCapture(recv: VoiceReceiver, label: (userId: string) => string): void {
   detachCapture()
@@ -122,7 +109,8 @@ export function attachCapture(recv: VoiceReceiver, label: (userId: string) => st
   labelFor = label
   speakingHandler = (userId: string) => void handleSpeaking(userId)
   receiver.speaking.on('start', speakingHandler)
-  void ensureWorker()
+  // Warm the shared speech model now, while the first utterances buffer.
+  primeRecognizer()
   for (const userId of receiver.speaking.users.keys()) void handleSpeaking(userId)
 }
 
@@ -139,7 +127,6 @@ export function detachCapture(options: { resetLabels?: boolean } = {}): void {
   speakers.clear()
   // A switch flip must not re-read names mid-session; leaving the call must.
   if (options.resetLabels) labels.reset()
-  disposeWorker()
   lastError = null
   emitState()
 }
@@ -200,7 +187,6 @@ async function handleSpeaking(userId: string): Promise<void> {
       state.active = false
       console.error('[capture] audio stream failed:', err.message)
     })
-    void ensureWorker()
   } catch (err) {
     state.active = false
     console.error('[capture] subscribe failed:', err instanceof Error ? err.message : err)
@@ -215,107 +201,12 @@ async function endUtterance(state: Speaker): Promise<void> {
   state.pcmBytes = 0
   const samples = capSamples(toSamples(bytes), MAX_UTTERANCE_SEC)
   if (!longEnough(samples)) return
-  await ensureWorker()
-  const text = (await transcribe(samples)).trim()
+  const decoded = await transcribeBatch(samples)
+  // A dropped decode is a voice the DM would lose in silence: say so.
+  if (decoded === null) {
+    if (!state.killed) reportError('Speech engine unavailable — a line may be missing')
+    return
+  }
+  const text = decoded.trim()
   if (text && !state.killed) onSegment?.({ speaker: state.label, text, samples })
-}
-
-function transcribe(samples: Float32Array): Promise<string> {
-  return new Promise((resolve) => {
-    if (!worker) return resolve('')
-    const id = nextId++
-    // Without this a dead worker leaves the caller waiting forever and that
-    // voice never comes back.
-    const timer = setTimeout(() => {
-      if (waiting.delete(id)) {
-        console.error('[capture] decode timed out; dropping the utterance')
-        reportError('Speech engine stalled — a line may be missing')
-        resolve('')
-      }
-    }, DECODE_TIMEOUT_MS)
-    waiting.set(id, (text) => {
-      clearTimeout(timer)
-      resolve(text)
-    })
-    const buffer = samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength) as ArrayBuffer
-    worker.postMessage({ type: 'transcribe', id, buffer }, [buffer])
-  })
-}
-
-function ensureWorker(): Promise<void> {
-  if (workerReady) return workerReady
-  const modelId = store.get('sttModel', DEFAULT_STT_MODEL) as SttModelType
-  // Same defaults as the mic lane (`asr.ts`): a different language here would
-  // transcribe the same table in the same room two different ways.
-  const language = store.get('sttLanguage', DEFAULT_STT_LANGUAGE) as string
-  const w = new Worker(WORKER_PATH)
-  worker = w
-  workerReady = new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('STT worker did not load in 60 s')), 60_000)
-    w.on('message', (msg: any) => {
-      if (msg.type === 'ready') {
-        clearTimeout(timeout)
-        lastError = null
-        emitState()
-        resolve()
-      } else if (msg.type === 'result') {
-        const done = waiting.get(msg.id)
-        if (done) {
-          waiting.delete(msg.id)
-          done(msg.text ?? '')
-        }
-      } else if (msg.type === 'error') {
-        console.error('[capture] stt error:', msg.error)
-        reportError(`Speech engine: ${msg.error}`)
-      }
-    })
-    w.on('error', (err) => {
-      clearTimeout(timeout)
-      reject(err)
-    })
-    w.on('exit', (code) => {
-      // A worker that dies mid-session must not take the lane with it: settle
-      // what it owed and let the next utterance start a fresh one.
-      if (worker !== w) return
-      console.error(`[capture] stt worker exited (${code})`)
-      clearTimeout(timeout)
-      disposeWorker()
-    })
-    w.postMessage({
-      type: 'load',
-      modelPath: getModelPath(modelId),
-      language,
-      vadPath: getSttSideModelPath('vad'),
-    })
-  }).catch((err) => {
-    // A half-started worker polling forever is worse than a clean restart.
-    console.error('[capture] worker unavailable:', err instanceof Error ? err.message : err)
-    reportError(err instanceof Error ? err.message : 'Speech engine unavailable')
-    disposeWorker()
-  })
-  return workerReady
-}
-
-/**
- * Settle every pending decode and drop the worker, so the next one can load.
- * A decode that never comes back is a voice the DM would otherwise lose in
- * silence, so it is reported rather than swallowed.
- */
-function disposeWorker(): void {
-  const owed = waiting.size
-  for (const [id, done] of waiting) {
-    waiting.delete(id)
-    done('')
-  }
-  if (owed > 0) reportError('Speech engine restarted — a line may be missing')
-  const w = worker
-  worker = null
-  workerReady = null
-  if (!w) return
-  try {
-    w.postMessage({ type: 'dispose' })
-  } catch {
-    /* already gone */
-  }
-  setTimeout(() => void w.terminate(), 500)
 }

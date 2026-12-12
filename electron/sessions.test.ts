@@ -4,17 +4,30 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Mock electron modules before importing sessions
+const hoisted = vi.hoisted(() => ({ sessionsDir: '' }))
 vi.mock('electron', () => ({
   app: { getPath: () => os.tmpdir() },
 }))
 vi.mock('./store', () => ({
   store: {
-    get: vi.fn().mockReturnValue(''),
+    get: vi.fn((key: string) => (key === 'transcriptFolder' ? hoisted.sessionsDir : '')),
     set: vi.fn(),
   },
 }))
 
-import { appendCue, deleteSession, getLastCueStartMs, loadSessionAsync, renameSession } from './sessions'
+import {
+  appendCue,
+  createSession,
+  deleteSession,
+  getLastCueStartMs,
+  hasPreviousSession,
+  listSessions,
+  loadSessionAsync,
+  readSessionManifest,
+  renameSession,
+  restorePreviousSession,
+  rewriteSessionCues,
+} from './sessions'
 
 describe('getLastCueStartMs', () => {
   it('returns the start of the last cue, not its end', () => {
@@ -156,6 +169,105 @@ describe('deleteSession', () => {
 
   it('does nothing for non-existent file', () => {
     expect(() => deleteSession('/nonexistent/file.vtt')).not.toThrow()
+  })
+})
+
+describe('session directories', () => {
+  let dir: string
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doty-sessions-'))
+    hoisted.sessionsDir = dir
+  })
+
+  afterEach(() => {
+    hoisted.sessionsDir = ''
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('creates a directory session with a manifest beside the transcript', () => {
+    const meta = createSession('NOTE Tavern — the session named NOTE')
+    expect(path.basename(meta.file)).toBe('transcript.vtt')
+    expect(path.dirname(meta.file)).toBe(path.join(dir, meta.id))
+    expect(readSessionManifest(meta.file)).toMatchObject({
+      version: 1,
+      id: meta.id,
+      name: 'NOTE Tavern — the session named NOTE',
+      transcript: 'transcript.vtt',
+    })
+  })
+
+  it('lists directory and legacy flat sessions side by side', () => {
+    const created = createSession('New one')
+    const legacy = path.join(dir, 'session-2025-01-01T00-00-00.vtt')
+    fs.writeFileSync(legacy, 'WEBVTT\nNOTE\nName: Legacy\nCreated: 2025-01-01T00:00:00.000Z\n\n', 'utf-8')
+
+    const listed = listSessions()
+    expect(listed.map((s) => s.name)).toContain('New one')
+    expect(listed.map((s) => s.name)).toContain('Legacy')
+    expect(listed.find((s) => s.file === created.file)?.id).toBe(created.id)
+    expect(listed.find((s) => s.file === legacy)?.id).toBe('session-2025-01-01T00-00-00')
+  })
+
+  it('keeps the folder when a directory session still holds other files', () => {
+    const meta = createSession('Keep me')
+    fs.writeFileSync(path.join(path.dirname(meta.file), 'notes.txt'), 'x')
+    deleteSession(meta.file)
+    expect(fs.existsSync(path.dirname(meta.file))).toBe(true)
+  })
+})
+
+describe('rewriteSessionCues and restore', () => {
+  let dir: string
+  let file: string
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doty-rewrite-'))
+    hoisted.sessionsDir = dir
+    file = createSession('NOTE named session').file
+    appendCue(file, 1000, 'olá malta', 'Ana')
+    appendCue(file, 5000, 'the DM speaks')
+  })
+
+  afterEach(() => {
+    hoisted.sessionsDir = ''
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('preserves the header and speaker spans, and keeps the old text in previous/', async () => {
+    const cues = await loadSessionAsync(file)
+    rewriteSessionCues(
+      file,
+      cues.map((c) => (c.speaker ? { ...c, text: 'edited line' } : c)),
+    )
+
+    const raw = fs.readFileSync(file, 'utf-8')
+    expect(raw).toContain('Name: NOTE named session')
+    expect(raw).toContain('<v Ana>edited line</v>')
+    expect(hasPreviousSession(file)).toBe(true)
+    expect(readSessionManifest(file)?.editedAt).toBeTruthy()
+  })
+
+  it('swaps current and previous, and swapping again brings the edit back', async () => {
+    const before = fs.readFileSync(file, 'utf-8')
+    rewriteSessionCues(file, [{ start: '00:00:01.000', end: '00:00:04.000', text: 'only this remains' }])
+
+    expect(restorePreviousSession(file)).toBe(true)
+    expect(fs.readFileSync(file, 'utf-8')).toBe(before)
+    expect(restorePreviousSession(file)).toBe(true)
+    expect(fs.readFileSync(file, 'utf-8')).toContain('only this remains')
+  })
+
+  it('refuses to restore when nothing was rewritten', () => {
+    expect(restorePreviousSession(file)).toBe(false)
+  })
+
+  it('deletes the whole session directory', () => {
+    const sessionDir = path.dirname(file)
+    fs.writeFileSync(path.join(sessionDir, 'transcript.wav'), Buffer.alloc(44))
+    rewriteSessionCues(file, [{ start: '00:00:01.000', end: '00:00:02.000', text: 'x' }])
+    deleteSession(file)
+    expect(fs.existsSync(sessionDir)).toBe(false)
   })
 })
 

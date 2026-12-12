@@ -12,6 +12,25 @@ import { DOTY_HOME } from './profile'
 const MAX_BYTES = 2 * 1024 * 1024
 const TAIL_BYTES = 128 * 1024
 
+/**
+ * What may leave the machine in a log file a DM sends back: a URL keeps only
+ * its origin, credentials never survive, and an over-long line is cut. The
+ * console itself is not scrubbed — only the mirrored file is.
+ */
+export function scrubForLog(text: string): string {
+  let out = text.replace(/https?:\/\/[^\s"'<>]+/g, (url) => {
+    try {
+      return `${new URL(url).origin}/…`
+    } catch {
+      return 'https://…'
+    }
+  })
+  out = out.replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+  out = out.replace(/\b(token|password|passwd|secret|api[-_]?key)\b\s*[:=]\s*\S+/gi, '$1=[redacted]')
+  if (out.length > 2000) out = `${out.slice(0, 2000)} …[truncated]`
+  return out
+}
+
 export interface DebugLogger {
   readonly path: string
   isEnabled(): boolean
@@ -30,7 +49,7 @@ export function createDebugLogger(path: string): DebugLogger {
     try {
       fs.mkdirSync(dirname(path), { recursive: true })
       if (fs.existsSync(path) && fs.statSync(path).size > MAX_BYTES) fs.renameSync(path, `${path}.1`)
-      fs.appendFileSync(path, `${new Date().toISOString()} ${level} ${format(...args)}\n`)
+      fs.appendFileSync(path, `${new Date().toISOString()} ${level} ${scrubForLog(format(...args))}\n`)
     } catch {
       // A failed log write must never be the reason playback stops.
     }
